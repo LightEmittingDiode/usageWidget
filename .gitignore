@@ -1,0 +1,9 @@
+*.exe
+*.dll
+*.pdb
+*.bak
+.claude/
+.env*
+position.txt
+claude-usage.json
+statusline-chain.json
