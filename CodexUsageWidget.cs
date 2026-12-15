@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -41,15 +41,78 @@ namespace CodexUsageWidget
         private const int ClaudeSectionTop = 160;
         private const int SectionHeight = 65;
         private const int SectionRowPitch = 26;
-        private static readonly Color CodexTabAccent = Color.FromArgb(112, 164, 255);
-        private static readonly Color ClaudeTabAccent = Color.FromArgb(232, 140, 100);
-        private static readonly Color CodexFiveHourColor = Color.FromArgb(112, 164, 255);
-        // 5H uses the service colour; WK is a muted grey-blue (125,135,154) with
-        // about 30% of the service colour mixed in, so it reads as "same service,
-        // less urgent".
-        private static readonly Color CodexWeeklyColor = Color.FromArgb(121, 144, 184);
-        private static readonly Color ClaudeFiveHourColor = Color.FromArgb(232, 140, 100);
-        private static readonly Color ClaudeWeeklyColor = Color.FromArgb(157, 137, 138);
+        private static readonly Color DefaultBackground = Color.FromArgb(19, 21, 25);
+        private static readonly Color DefaultCodex = Color.FromArgb(112, 164, 255);
+        private static readonly Color DefaultClaude = Color.FromArgb(232, 140, 100);
+        private static Color widgetBackground = DefaultBackground;
+        private static Color CodexTabAccent = DefaultCodex, ClaudeTabAccent = DefaultClaude;
+        private static Color CodexFiveHourColor { get { return CodexTabAccent; } }
+        private static Color ClaudeFiveHourColor { get { return ClaudeTabAccent; } }
+        private static Color CodexWeeklyColor { get { return WeeklyTint(CodexTabAccent); } }
+        private static Color ClaudeWeeklyColor { get { return WeeklyTint(ClaudeTabAccent); } }
+
+        private static Color WeeklyTint(Color c)
+        {
+            return Color.FromArgb((875 + 3*c.R + 5)/10, (945 + 3*c.G + 5)/10, (1078 + 3*c.B + 5)/10);
+        }
+
+        private static bool IsLight(Color c)
+        {
+            return 299*c.R + 587*c.G + 114*c.B >= 135000;
+        }
+
+        private static Color Neutral(int r, int g, int b)
+        {
+            if (!IsLight(widgetBackground)) return Color.FromArgb(r, g, b);
+            return Color.FromArgb(255-b, 255-g, 255-r);
+        }
+
+        private static string Hex(Color c) { return (c.ToArgb() & 0xffffff).ToString("X6"); }
+
+        private static Color ReadColor(string[] values, int index, Color fallback)
+        {
+            int rgb;
+            if (index >= values.Length || values[index].Length != 6 ||
+                !int.TryParse(values[index], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rgb))
+                return fallback;
+            return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        }
+
+        private void ApplyColors(Color background, Color codex, Color claude)
+        {
+            widgetBackground = background;
+            CodexTabAccent = codex;
+            ClaudeTabAccent = claude;
+            foreach (Bitmap image in clockPanelCache.Values) image.Dispose();
+            clockPanelCache.Clear();
+            glyphSplitCache.Clear();
+            BackColor = background;
+            ForeColor = Neutral(255, 255, 255);
+            Invalidate();
+        }
+
+        private static void SetSwatch(Button button, Color color)
+        {
+            button.BackColor = color;
+            button.ForeColor = IsLight(color) ? Color.Black : Color.White;
+            button.Text = "#" + Hex(color);
+        }
+
+        private static Button AddSwatch(TabPage page, string label, int y, Color initial)
+        {
+            page.Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(16, y + 9) });
+            Button button = new Button { AccessibleName = label, Location = new Point(152, y),
+                Size = new Size(146, 34), FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
+            button.FlatAppearance.BorderColor = SystemColors.ControlDark;
+            SetSwatch(button, initial);
+            button.Click += delegate {
+                using (ColorDialog picker = new ColorDialog { Color = button.BackColor, FullOpen = true })
+                    if (picker.ShowDialog(page.FindForm()) == DialogResult.OK) SetSwatch(button, picker.Color);
+            };
+            page.Controls.Add(button);
+            return button;
+        }
+
         private readonly Timer clockTimer = new Timer();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ToolTip infoTip = new ToolTip();
@@ -100,6 +163,7 @@ namespace CodexUsageWidget
         private TimeSpan lunchStartTime = new TimeSpan(11, 45, 0);
         private TimeSpan lunchEndTime = new TimeSpan(13, 0, 0);
         private readonly bool[] workDays = CreateDefaultWorkDays();
+        private readonly TimeSpan[] starts = new TimeSpan[7], ends = new TimeSpan[7];
 
         private WindowData fiveHour = new WindowData("5 HOURS", 0, 0, 300);
         private WindowData weekly = new WindowData("WEEKLY", 0, 0, 10080);
@@ -126,13 +190,14 @@ namespace CodexUsageWidget
                 (int)Math.Round(CompactHeight * uiScale));
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(19, 21, 25);
+            BackColor = widgetBackground;
             ForeColor = Color.White;
             TopMost = true;
             ShowInTaskbar = false;
             DoubleBuffered = true;
             Opacity = 0.96;
             Font = WidgetFont(9f, FontStyle.Regular);
+            LoadSchedule(new string[0]);
             Location = LoadLocation();
 
             currentClockText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
@@ -183,7 +248,7 @@ namespace CodexUsageWidget
             menu.Items.Add("Show Codex + Claude", null, delegate { SelectProvider(UsageProvider.All); });
             menu.Items.Add("Show Codex", null, delegate { SelectProvider(UsageProvider.Codex); });
             menu.Items.Add("Show Claude", null, delegate { SelectProvider(UsageProvider.Claude); });
-            menu.Items.Add("Work Time Settings", null, delegate { ShowSettingsForm(); });
+            menu.Items.Add("Configure", null, delegate { ShowSettingsForm(); });
             menu.Items.Add("Show/Hide Widget", null, delegate { ToggleVisible(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, delegate { Close(); });
@@ -374,8 +439,9 @@ namespace CodexUsageWidget
             DateTime now = DateTime.Now;
             DrawFlapClock(g, 12, 8);
             
-            DateTime todayStart = now.Date + workStartTime;
-            DateTime todayEnd = todayStart.AddHours(workHours);
+            DateTime todayStart = now.Date + starts[(int)now.DayOfWeek];
+            DateTime todayEnd = now.Date + ends[(int)now.DayOfWeek];
+
             bool isWorkDay = workDays[(int)now.DayOfWeek];
 
             double progress = 0;
@@ -412,7 +478,7 @@ namespace CodexUsageWidget
                 DrawProviderTabs(g, now);
                 codexSectionRect = new Rectangle(12, CodexSectionTop, cardWidth, SectionHeight);
                 claudeSectionRect = new Rectangle(12, ClaudeSectionTop, cardWidth, SectionHeight);
-                using (Pen divider = new Pen(Color.FromArgb(44, 48, 56), 1f))
+                using (Pen divider = new Pen(Neutral(44, 48, 56), 1f))
                     g.DrawLine(divider, 12, ClaudeSectionTop - 4, CompactWidth - 12, ClaudeSectionTop - 4);
                 rightColumnWidth = MeasureRightColumn(g, now, fiveHour, weekly, claude.FiveHour, claude.Weekly);
                 DrawProviderSection(g, now, codexSectionRect, "CODEX", CodexTabAccent, CodexTabStatus(),
@@ -448,7 +514,7 @@ namespace CodexUsageWidget
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 using (Brush dot = new SolidBrush(accent))
                     g.FillEllipse(dot, rect.X + 1, rect.Y + 3.5f, 4, 4);
-                using (Brush titleBrush = new SolidBrush(Color.FromArgb(214, 218, 225)))
+                using (Brush titleBrush = new SolidBrush(Neutral(214, 218, 225)))
                     g.DrawString(title, labelFont, titleBrush, rect.X + 8, rect.Y + 1, format);
                 float infoAvailable = rect.Right - (rect.X + 8 + g.MeasureString(title, labelFont, PointF.Empty, format).Width + 6);
                 while (info.Length > 0 && g.MeasureString(info, smallFont, PointF.Empty, format).Width > infoAvailable)
@@ -457,7 +523,7 @@ namespace CodexUsageWidget
                 {
                     SizeF size = g.MeasureString(info, smallFont, PointF.Empty, format);
                     bool staleInfo = five.IsStale(now) || week.IsStale(now);
-                    using (Brush muted = new SolidBrush(staleInfo ? StaleInfoColor : Color.FromArgb(125, 131, 141)))
+                    using (Brush muted = new SolidBrush(staleInfo ? StaleInfoColor : Neutral(125, 131, 141)))
                         g.DrawString(info, smallFont, muted, rect.Right - size.Width, rect.Y + 2, format);
                 }
             }
@@ -472,17 +538,17 @@ namespace CodexUsageWidget
             bool usable = data.IsUsable(now);
             bool stale = data.IsStale(now);
             if (stale) accent = DimForStale(accent);
-            Color muted = Color.FromArgb(125, 131, 141);
+            Color muted = Neutral(125, 131, 141);
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-                using (Brush labelBrush = new SolidBrush(Color.FromArgb(169, 174, 183)))
+                using (Brush labelBrush = new SolidBrush(Neutral(169, 174, 183)))
                     g.DrawString(label, labelFont, labelBrush, section.X, y + 4, format);
                 // Right-aligned so the % signs of both rows line up in one column.
                 float valueRight = section.X + 48;
                 string remainingText = data.FormatRemaining(now);
                 float remainingW = g.MeasureString(remainingText, valueFont, PointF.Empty, format).Width;
-                Color valueColor = !usable ? Color.FromArgb(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc);
+                Color valueColor = !usable ? Neutral(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc);
                 using (Brush value = new SolidBrush(valueColor))
                     g.DrawString(remainingText, valueFont, value, valueRight - remainingW, y, format);
 
@@ -508,7 +574,7 @@ namespace CodexUsageWidget
                 float barRight = Math.Min(barLeft + BarLength, section.Right - rightColumnWidth - BarToColumnGap);
                 Rectangle bar = new Rectangle((int)barLeft, y + 7, (int)(barRight - barLeft), 4);
                 using (GraphicsPath path = RoundedRect(bar, 2))
-                using (Brush track = new SolidBrush(Color.FromArgb(51, 55, 63)))
+                using (Brush track = new SolidBrush(Neutral(51, 55, 63)))
                     g.FillPath(track, path);
                 if (!usable) return;
 
@@ -532,7 +598,7 @@ namespace CodexUsageWidget
         private void DrawMarkersWithCaptions(Graphics g, Rectangle bar, double timeFraction, double? workPaceFraction, StringFormat format)
         {
             {
-                Color white = Color.FromArgb(240, 240, 240);
+                Color white = Neutral(240, 240, 240);
                 Color yellow = Color.FromArgb(255, 205, 72);
                 DrawBarMarker(g, bar, timeFraction, white);
                 if (workPaceFraction.HasValue)
@@ -644,7 +710,7 @@ namespace CodexUsageWidget
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 float x = 12f;
                 float y = TabRowTop;
-                allTabRect = DrawTab(g, "ALL", x, y, provider == UsageProvider.All, Color.FromArgb(200, 204, 212), format);
+                allTabRect = DrawTab(g, "ALL", x, y, provider == UsageProvider.All, Neutral(200, 204, 212), format);
                 codexTabRect = DrawTab(g, "CODEX", allTabRect.Right + 6f, y, provider == UsageProvider.Codex, CodexTabAccent, format);
                 claudeTabRect = DrawTab(g, "CLAUDE", codexTabRect.Right + 6f, y, provider == UsageProvider.Claude, ClaudeTabAccent, format);
 
@@ -658,7 +724,7 @@ namespace CodexUsageWidget
                 {
                     SizeF size = g.MeasureString(info, smallFont, PointF.Empty, format);
                     bool staleInfo = provider == UsageProvider.Claude && ClaudeIsStale(now);
-                    using (Brush muted = new SolidBrush(staleInfo ? StaleInfoColor : Color.FromArgb(125, 131, 141)))
+                    using (Brush muted = new SolidBrush(staleInfo ? StaleInfoColor : Neutral(125, 131, 141)))
                         g.DrawString(info, smallFont, muted, CompactWidth - 12 - size.Width, y + 1.5f, format);
                 }
             }
@@ -667,7 +733,7 @@ namespace CodexUsageWidget
         private static RectangleF DrawTab(Graphics g, string text, float x, float y, bool active, Color accent, StringFormat format)
         {
             SizeF size = g.MeasureString(text, labelFont, PointF.Empty, format);
-            using (Brush brush = new SolidBrush(active ? Color.FromArgb(236, 238, 242) : Color.FromArgb(105, 111, 121)))
+            using (Brush brush = new SolidBrush(active ? Neutral(236, 238, 242) : Neutral(105, 111, 121)))
                 g.DrawString(text, labelFont, brush, x, y, format);
             if (active)
             {
@@ -841,7 +907,7 @@ namespace CodexUsageWidget
         private void DrawHeaderStatus(Graphics g, DateTime now, string progressText, string leaveText)
         {
             // One line: "Dec 03 \u00B7 54.80% \u00B7 4h 03m to leave" (changed digits still flap).
-            Color muted = Color.FromArgb(145, 151, 162);
+            Color muted = Neutral(145, 151, 162);
             const float startX = 12f;
             float y = StatusLineTop;
             const string separator = " \u00B7 ";
@@ -922,7 +988,7 @@ namespace CodexUsageWidget
                 Math.Max(1, (int)Math.Ceiling(height * renderScale)));
             using (Graphics panelGraphics = Graphics.FromImage(panel))
             using (Font renderFont = new Font(font.FontFamily, font.SizeInPoints * renderScale, font.Style, GraphicsUnit.Point))
-            using (Brush background = new SolidBrush(Color.FromArgb(19, 21, 25)))
+            using (Brush background = new SolidBrush(widgetBackground))
             using (Brush foreground = new SolidBrush(color))
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
@@ -983,14 +1049,34 @@ namespace CodexUsageWidget
                 Math.Max(1, (int)Math.Ceiling(height * renderScale)));
             using (Graphics panelGraphics = Graphics.FromImage(panel))
             using (Font renderFont = new Font(clockFont.FontFamily, clockFont.SizeInPoints * renderScale, clockFont.Style, GraphicsUnit.Point))
-            using (Brush background = new SolidBrush(Color.FromArgb(19, 21, 25)))
-            using (Brush foreground = new SolidBrush(Color.FromArgb(246, 247, 249)))
+            using (Brush background = new SolidBrush(widgetBackground))
+            using (Brush foreground = new SolidBrush(Neutral(246, 247, 249)))
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
                 panelGraphics.TextRenderingHint = TextRenderingHint.AntiAlias;
                 panelGraphics.FillRectangle(background, 0, 0, panel.Width, panel.Height);
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 panelGraphics.DrawString(character.ToString(), renderFont, foreground, 0, 0, format);
+                // Center the visible ink once, before caching the shared static/flap panel.
+                if (character == '1')
+                {
+                    panelGraphics.Flush();
+                    int left = panel.Width, right = -1;
+                    for (int x = 0; x < panel.Width; x++)
+                        for (int y = 0; y < panel.Height; y++)
+                            if (IsLight(panel.GetPixel(x, y)) != IsLight(widgetBackground))
+                            {
+                                left = Math.Min(left, x);
+                                right = x;
+                                break;
+                            }
+                    if (right >= left)
+                    {
+                        float offset = (panel.Width - 1 - left - right) / 2f;
+                        panelGraphics.FillRectangle(background, 0, 0, panel.Width, panel.Height);
+                        panelGraphics.DrawString("1", renderFont, foreground, offset, 0, format);
+                    }
+                }
             }
             clockPanelCache[key] = panel;
             return panel;
@@ -1089,24 +1175,24 @@ namespace CodexUsageWidget
 
             Rectangle workBar = new Rectangle(12, WorkBarTop, CompactWidth - 24, 3);
             using (GraphicsPath path = RoundedRect(workBar, 1))
-            using (Brush track = new SolidBrush(Color.FromArgb(41, 44, 50)))
+            using (Brush track = new SolidBrush(Neutral(41, 44, 50)))
                 g.FillPath(track, path);
 
             int fillW = Math.Max(0, (int)(workBar.Width * progress));
             if (fillW > 0)
             {
                 using (GraphicsPath path = RoundedRect(new Rectangle(workBar.X, workBar.Y, fillW, workBar.Height), 1))
-                using (Brush fill = new SolidBrush(Color.FromArgb(120, 130, 140)))
+                using (Brush fill = new SolidBrush(Neutral(120, 130, 140)))
                     g.FillPath(fill, path);
             }
 
-            if (workHours <= 0) return;
+            if (!isWorkDay || workEnd <= workStart) return;
             TimeSpan[] lunchBoundaries = { lunchStartTime, lunchEndTime };
-            using (Pen marker = new Pen(Color.FromArgb(240, 240, 240), 2f))
+            using (Pen marker = new Pen(Neutral(240, 240, 240), 2f))
             {
                 foreach (TimeSpan boundary in lunchBoundaries)
                 {
-                    double fraction = (boundary - workStartTime).TotalHours / workHours;
+                    double fraction = (boundary - workStart.TimeOfDay).TotalSeconds / (workEnd - workStart).TotalSeconds;
                     if (fraction < 0 || fraction > 1) continue;
                     float markerX = workBar.X + (float)(workBar.Width * fraction);
                     g.DrawLine(marker, markerX, workBar.Y - 2, markerX, workBar.Bottom + 2);
@@ -1137,7 +1223,7 @@ namespace CodexUsageWidget
         private void DrawUsageCard(Graphics g, Rectangle rect, WindowData data, Color accent, DateTime flashStartedUtc, double? workPaceFraction)
         {
             using (GraphicsPath path = RoundedRect(rect, 8))
-            using (Brush card = new SolidBrush(Color.FromArgb(31, 34, 40)))
+            using (Brush card = new SolidBrush(Neutral(31, 34, 40)))
                 g.FillPath(card, path);
 
             DateTime now = DateTime.Now;
@@ -1145,14 +1231,14 @@ namespace CodexUsageWidget
             bool stale = data.IsStale(now);
             if (stale) accent = DimForStale(accent);
 
-            using (Brush label = new SolidBrush(Color.FromArgb(169, 174, 183)))
+            using (Brush label = new SolidBrush(Neutral(169, 174, 183)))
                 g.DrawString(data.Label, labelFont, label, rect.X + 8, rect.Y + 5);
-            using (Brush value = new SolidBrush(!usable ? Color.FromArgb(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc)))
+            using (Brush value = new SolidBrush(!usable ? Neutral(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc)))
                 g.DrawString(data.FormatRemaining(now), valueFont, value, rect.X + 7, rect.Y + 20);
 
             string reset = data.ResetsAt > 0 ? FormatReset(data.ResetsAt) : "\u2014";
             SizeF resetSize = g.MeasureString(reset, smallFont);
-            using (Brush muted = new SolidBrush(Color.FromArgb(125, 131, 141)))
+            using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
                 g.DrawString(reset, smallFont, muted, rect.Right - resetSize.Width - 8, rect.Y + 6);
 
             string left;
@@ -1160,12 +1246,12 @@ namespace CodexUsageWidget
             else if (data.IsAwaitingAfterReset(now)) left = "reset \u00B7 awaiting data";
             else left = "no data yet";
             SizeF leftSize = g.MeasureString(left, smallFont);
-            using (Brush muted = new SolidBrush(Color.FromArgb(125, 131, 141)))
+            using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
                 g.DrawString(left, smallFont, muted, rect.Right - leftSize.Width - 8, rect.Y + 23);
 
             Rectangle bar = new Rectangle(rect.X + 8, rect.Bottom - 16, rect.Width - 16, 4);
             using (GraphicsPath path = RoundedRect(bar, 2))
-            using (Brush track = new SolidBrush(Color.FromArgb(51, 55, 63)))
+            using (Brush track = new SolidBrush(Neutral(51, 55, 63)))
                 g.FillPath(track, path);
             // Missing or post-reset Claude values: show the empty track only. The
             // value is unknown, so it must not look like 0% or 100% remaining.
@@ -1208,8 +1294,9 @@ namespace CodexUsageWidget
             {
                 if (!workDays[(int)date.DayOfWeek]) continue;
 
-                DateTime shiftStart = date + workStartTime;
-                DateTime shiftEnd = shiftStart.AddHours(workHours);
+                DateTime shiftStart = date + starts[(int)date.DayOfWeek];
+                DateTime shiftEnd = date + ends[(int)date.DayOfWeek];
+
                 DateTime overlapStart = shiftStart > rangeStart ? shiftStart : rangeStart;
                 DateTime overlapEnd = shiftEnd < rangeEnd ? shiftEnd : rangeEnd;
                 if (overlapEnd <= overlapStart) continue;
@@ -1227,18 +1314,6 @@ namespace CodexUsageWidget
             return effectiveSeconds;
         }
 
-        // Length of one shift minus the lunch break inside it (ignores work days).
-        private double GetEffectiveShiftSeconds(DateTime shiftStart, DateTime shiftEnd)
-        {
-            double seconds = (shiftEnd - shiftStart).TotalSeconds;
-            DateTime lunchStart = shiftStart.Date + lunchStartTime;
-            DateTime lunchEnd = shiftStart.Date + lunchEndTime;
-            DateTime overlapStart = lunchStart > shiftStart ? lunchStart : shiftStart;
-            DateTime overlapEnd = lunchEnd < shiftEnd ? lunchEnd : shiftEnd;
-            if (overlapEnd > overlapStart) seconds -= (overlapEnd - overlapStart).TotalSeconds;
-            return Math.Max(0.0, seconds);
-        }
-
         private double? GetScheduledWorkRatioUntilReset(DateTime now, WindowData data)
         {
             if (!data.IsUsable(now)) return null;
@@ -1246,35 +1321,9 @@ namespace CodexUsageWidget
             DateTime reset = DateTimeOffset.FromUnixTimeSeconds(data.ResetsAt).LocalDateTime;
             if (reset <= now) return 0.0;
 
-            double scheduledWorkSeconds = 0.0;
-            for (DateTime date = now.Date; date <= reset.Date; date = date.AddDays(1))
-            {
-                if (!workDays[(int)date.DayOfWeek]) continue;
-                DateTime shiftStart = date + workStartTime;
-                DateTime shiftEnd = shiftStart.AddHours(workHours);
-                DateTime overlapStart = shiftStart > now ? shiftStart : now;
-                DateTime overlapEnd = shiftEnd < reset ? shiftEnd : reset;
-                if (overlapEnd > overlapStart)
-                {
-                    double workSeconds = (overlapEnd - overlapStart).TotalSeconds;
-                    DateTime lunchStart = date + lunchStartTime;
-                    DateTime lunchEnd = date + lunchEndTime;
-                    DateTime lunchOverlapStart = lunchStart > overlapStart ? lunchStart : overlapStart;
-                    DateTime lunchOverlapEnd = lunchEnd < overlapEnd ? lunchEnd : overlapEnd;
-                    if (lunchOverlapEnd > lunchOverlapStart)
-                        workSeconds -= (lunchOverlapEnd - lunchOverlapStart).TotalSeconds;
-                    scheduledWorkSeconds += Math.Max(0.0, workSeconds);
-                }
-            }
+            double scheduledWorkSeconds = GetEffectiveWorkSeconds(now, reset);
+            double weeklyScheduledSeconds = GetEffectiveWorkSeconds(reset.AddDays(-7), reset);
 
-            int configuredWorkDays = 0;
-            for (int i = 0; i < workDays.Length; i++)
-                if (workDays[i]) configuredWorkDays++;
-            // Weekly total uses the same rule as the remaining time above: each work
-            // day's shift minus the lunch break that falls inside it.
-            DateTime sampleShiftStart = DateTime.Today + workStartTime;
-            double perDaySeconds = GetEffectiveShiftSeconds(sampleShiftStart, sampleShiftStart.AddHours(workHours));
-            double weeklyScheduledSeconds = configuredWorkDays * perDaySeconds;
             if (weeklyScheduledSeconds <= 0) return null;
             return Math.Max(0.0, Math.Min(1.0, scheduledWorkSeconds / weeklyScheduledSeconds));
         }
@@ -1296,14 +1345,15 @@ namespace CodexUsageWidget
 
         private static Color GetUsageValueColor(DateTime startedUtc)
         {
-            if (!IsUsageFlashActive(startedUtc)) return Color.White;
+            Color normal = Neutral(255, 255, 255);
+            if (!IsUsageFlashActive(startedUtc)) return normal;
             double t = (DateTime.UtcNow - startedUtc).TotalMilliseconds / UsageFlashMilliseconds;
             t = t * t * (3.0 - 2.0 * t);
             Color warning = Color.FromArgb(255, 74, 86);
             return Color.FromArgb(
-                (int)Math.Round(warning.R + (255 - warning.R) * t),
-                (int)Math.Round(warning.G + (255 - warning.G) * t),
-                (int)Math.Round(warning.B + (255 - warning.B) * t));
+                (int)Math.Round(warning.R + (normal.R - warning.R) * t),
+                (int)Math.Round(warning.G + (normal.G - warning.G) * t),
+                (int)Math.Round(warning.B + (normal.B - warning.B) * t));
         }
 
         // Button row at the top right, right to left: 0 = close, 1 = refresh,
@@ -1320,7 +1370,7 @@ namespace CodexUsageWidget
 
         private void DrawButton(Graphics g, Rectangle rect, string text)
         {
-            using (Brush brush = new SolidBrush(Color.FromArgb(150, 156, 166)))
+            using (Brush brush = new SolidBrush(Neutral(150, 156, 166)))
             using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(text, buttonFont, brush, rect, format);
         }
@@ -1420,84 +1470,125 @@ namespace CodexUsageWidget
             Invalidate();
         }
 
+        private void LoadSchedule(string[] values)
+        {
+            int start = (int)Math.Round(workStartTime.TotalMinutes);
+            int end = start + (int)Math.Round(workHours * 60);
+            if (start < 0 || end <= start || end >= 1440) { start = 510; end = 1050; }
+            for (int i = 0; i < 7; i++)
+            {
+                starts[i] = TimeSpan.FromMinutes(start);
+                ends[i] = TimeSpan.FromMinutes(end);
+                if (values.Length <= 8 + i) continue;
+                string[] pair = values[8 + i].Split('-');
+                TimeSpan a, b;
+                if (pair.Length == 2 && TimeSpan.TryParseExact(pair[0], @"hh\:mm", CultureInfo.InvariantCulture, out a)
+                    && TimeSpan.TryParseExact(pair[1], @"hh\:mm", CultureInfo.InvariantCulture, out b) && a < b)
+                {
+                    starts[i] = a;
+                    ends[i] = b;
+                }
+            }
+        }
+
+        private static DateTimePicker TimeInput(Control form, int x, int y, TimeSpan time, string name)
+        {
+            DateTimePicker input = new DateTimePicker {
+                Location = new Point(x, y), Width = 82, Format = DateTimePickerFormat.Custom,
+                CustomFormat = "HH:mm", ShowUpDown = true, Value = DateTime.Today + time, AccessibleName = name
+            };
+            form.Controls.Add(input);
+            return input;
+        }
+
         private void ShowSettingsForm()
         {
             using (Form f = new Form())
             {
-                f.Text = "Work Time Settings";
-                f.Size = new Size(270, 345);
+                f.Text = "Configure";
+                f.Font = SystemFonts.MessageBoxFont;
+                f.AutoScaleMode = AutoScaleMode.Dpi;
+                f.AutoScaleDimensions = new SizeF(96, 96);
+                f.ClientSize = new Size(348, 412);
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
-                f.MaximizeBox = false;
-                f.MinimizeBox = false;
-
-                Label lblStart = new Label() { Text = "Start Time (HH:mm):", Location = new Point(10, 15), AutoSize = true };
-                TextBox txtStart = new TextBox() { Location = new Point(130, 12), Width = 80, Text = workStartTime.ToString(@"hh\:mm") };
-                
-                Label lblHours = new Label() { Text = "Work Hours:", Location = new Point(10, 45), AutoSize = true };
-                TextBox txtHours = new TextBox() { Location = new Point(130, 42), Width = 80, Text = workHours.ToString(CultureInfo.InvariantCulture) };
-
-                Label lblDays = new Label() { Text = "Work Days:", Location = new Point(10, 75), AutoSize = true };
-                CheckedListBox dayList = new CheckedListBox() { Location = new Point(130, 72), Width = 100, Height = 130, CheckOnClick = true };
-                DayOfWeek[] dayValues = new DayOfWeek[] {
-                    DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday,
-                    DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
-                };
-                string[] dayLabels = new string[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
-                for (int i = 0; i < dayValues.Length; i++)
-                    dayList.Items.Add(dayLabels[i], workDays[(int)dayValues[i]]);
-
-                Label lblLunchStart = new Label() { Text = "Lunch Start:", Location = new Point(10, 210), AutoSize = true };
-                TextBox txtLunchStart = new TextBox() { Location = new Point(130, 207), Width = 80, Text = lunchStartTime.ToString(@"hh\:mm") };
-                Label lblLunchEnd = new Label() { Text = "Lunch End:", Location = new Point(10, 240), AutoSize = true };
-                TextBox txtLunchEnd = new TextBox() { Location = new Point(130, 237), Width = 80, Text = lunchEndTime.ToString(@"hh\:mm") };
-
-                Button btnSave = new Button() { Text = "Save", Location = new Point(55, 275), Width = 70, DialogResult = DialogResult.OK };
-                Button btnCancel = new Button() { Text = "Cancel", Location = new Point(135, 275), Width = 70, DialogResult = DialogResult.Cancel };
-
-                f.Controls.Add(lblStart);
-                f.Controls.Add(txtStart);
-                f.Controls.Add(lblHours);
-                f.Controls.Add(txtHours);
-                f.Controls.Add(lblDays);
-                f.Controls.Add(dayList);
-                f.Controls.Add(lblLunchStart);
-                f.Controls.Add(txtLunchStart);
-                f.Controls.Add(lblLunchEnd);
-                f.Controls.Add(txtLunchEnd);
-                f.Controls.Add(btnSave);
-                f.Controls.Add(btnCancel);
-
-                f.AcceptButton = btnSave;
-                f.CancelButton = btnCancel;
-
-                if (f.ShowDialog(this) == DialogResult.OK)
+                f.MaximizeBox = f.MinimizeBox = false;
+                TabControl tabs = new TabControl { Location = new Point(10, 10), Size = new Size(328, 344) };
+                TabPage time = new TabPage("Time") { UseVisualStyleBackColor = true };
+                TabPage colors = new TabPage("Color") { UseVisualStyleBackColor = true };
+                tabs.TabPages.Add(time);
+                tabs.TabPages.Add(colors);
+                f.Controls.Add(tabs);
+                time.Controls.Add(new Label { Text = "Work Day", Location = new Point(14, 12), AutoSize = true });
+                time.Controls.Add(new Label { Text = "Start", Location = new Point(126, 12), AutoSize = true });
+                time.Controls.Add(new Label { Text = "End", Location = new Point(218, 12), AutoSize = true });
+                CheckBox[] days = new CheckBox[7];
+                DateTimePicker[] from = new DateTimePicker[7], to = new DateTimePicker[7];
+                for (int row = 0; row < 7; row++)
                 {
-                    TimeSpan parsedStart;
-                    double parsedHours;
-                    DateTime parsedLunchStart;
-                    DateTime parsedLunchEnd;
-                    if (TimeSpan.TryParse(txtStart.Text, out parsedStart)
-                        && double.TryParse(txtHours.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedHours)
-                        && DateTime.TryParseExact(txtLunchStart.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedLunchStart)
-                        && DateTime.TryParseExact(txtLunchEnd.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedLunchEnd)
-                        && parsedLunchStart.TimeOfDay < parsedLunchEnd.TimeOfDay)
-                    {
-                        workStartTime = parsedStart;
-                        workHours = parsedHours;
-                        lunchStartTime = parsedLunchStart.TimeOfDay;
-                        lunchEndTime = parsedLunchEnd.TimeOfDay;
-                        for (int i = 0; i < workDays.Length; i++) workDays[i] = false;
-                        for (int i = 0; i < dayValues.Length; i++)
-                            workDays[(int)dayValues[i]] = dayList.GetItemChecked(i);
-                        SaveLocation();
-                        Invalidate();
-                    }
-                    else
-                    {
-                        MessageBox.Show(this, "Enter times as HH:mm, a numeric work duration, and a lunch end after lunch start.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
+                    int d = (row + 1) % 7;
+                    int y = 36 + 29 * row;
+                    string name = ((DayOfWeek)d).ToString();
+                    days[d] = new CheckBox { Text = name, AutoSize = true, Location = new Point(16, y + 2), Checked = workDays[d] };
+                    time.Controls.Add(days[d]);
+                    from[d] = TimeInput(time, 128, y, starts[d], name + " start");
+                    to[d] = TimeInput(time, 220, y, ends[d], name + " end");
+                    from[d].Enabled = to[d].Enabled = days[d].Checked;
+                    days[d].CheckedChanged += delegate { from[d].Enabled = to[d].Enabled = days[d].Checked; };
                 }
+                time.Controls.Add(new Label { BorderStyle = BorderStyle.Fixed3D, Location = new Point(16, 244), Size = new Size(286, 2) });
+                time.Controls.Add(new Label { Text = "Lunch Start:", Location = new Point(14, 258), AutoSize = true });
+                time.Controls.Add(new Label { Text = "Lunch End:", Location = new Point(14, 287), AutoSize = true });
+                TextBox lunchA = new TextBox { Location = new Point(128, 255), Width = 82, Text = lunchStartTime.ToString(@"hh\:mm") };
+                TextBox lunchB = new TextBox { Location = new Point(128, 284), Width = 82, Text = lunchEndTime.ToString(@"hh\:mm") };
+                Button save = new Button { Text = "Save", Location = new Point(162, 368), Size = new Size(82, 28) };
+                Button cancel = new Button { Text = "Cancel", Location = new Point(254, 368), Size = save.Size, DialogResult = DialogResult.Cancel };
+                time.Controls.AddRange(new Control[] { lunchA, lunchB });
+                Button bg = AddSwatch(colors, "Background", 22, widgetBackground);
+                Button codex = AddSwatch(colors, "Codex Theme", 74, CodexTabAccent);
+                Button claudeColor = AddSwatch(colors, "Claude Theme", 126, ClaudeTabAccent);
+                Button defaults = new Button { Text = "Restore Defaults", Location = new Point(152, 192), Size = new Size(146, 30) };
+                defaults.Click += delegate {
+                    SetSwatch(bg, DefaultBackground);
+                    SetSwatch(codex, DefaultCodex);
+                    SetSwatch(claudeColor, DefaultClaude);
+                };
+                colors.Controls.Add(defaults);
+                f.Controls.AddRange(new Control[] { save, cancel });
+                f.AcceptButton = save;
+                f.CancelButton = cancel;
+                save.Click += delegate {
+                    TimeSpan a, b;
+                    if (!TimeSpan.TryParseExact(lunchA.Text, @"hh\:mm", CultureInfo.InvariantCulture, out a)
+                        || !TimeSpan.TryParseExact(lunchB.Text, @"hh\:mm", CultureInfo.InvariantCulture, out b) || a >= b)
+                    {
+                        tabs.SelectedTab = time; lunchA.Focus();
+                        MessageBox.Show(f, "Enter lunch times in HH:mm format with start before end.");
+                        return;
+                    }
+                    for (int d = 0; d < 7; d++)
+                        if (days[d].Checked && from[d].Value.TimeOfDay >= to[d].Value.TimeOfDay)
+                        {
+                            tabs.SelectedTab = time;
+                            MessageBox.Show(f, days[d].Text + " must end after it starts on the same day.");
+                            to[d].Focus();
+                            return;
+                        }
+                    for (int d = 0; d < 7; d++)
+                    {
+                        workDays[d] = days[d].Checked;
+                        if (from[d].Value.TimeOfDay >= to[d].Value.TimeOfDay) continue;
+                        starts[d] = from[d].Value.TimeOfDay;
+                        ends[d] = to[d].Value.TimeOfDay;
+                    }
+                    lunchStartTime = a;
+                    ApplyColors(bg.BackColor, codex.BackColor, claudeColor.BackColor);
+                    lunchEndTime = b;
+                    SaveLocation();
+                    Invalidate();
+                    f.DialogResult = DialogResult.OK;
+                };
+                f.ShowDialog(this);
             }
         }
 
@@ -1567,6 +1658,8 @@ namespace CodexUsageWidget
                     else if (savedView == "claude") provider = UsageProvider.Claude;
                     else provider = UsageProvider.All;
                 }
+                LoadSchedule(values);
+                ApplyColors(ReadColor(values, 15, DefaultBackground), ReadColor(values, 16, DefaultCodex), ReadColor(values, 17, DefaultClaude));
                 foreach (Screen screen in Screen.AllScreens)
                     if (screen.WorkingArea.IntersectsWith(new Rectangle(saved, ClientSize))) return saved;
             }
@@ -1586,7 +1679,10 @@ namespace CodexUsageWidget
                     savedDays.Append(i.ToString(CultureInfo.InvariantCulture));
                 }
                 string data = string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4},{5},{6},{7}", Location.X, Location.Y, workStartTime.ToString(), workHours.ToString(CultureInfo.InvariantCulture), savedDays.ToString(), lunchStartTime.ToString(@"hh\:mm"), lunchEndTime.ToString(@"hh\:mm"), provider.ToString().ToLowerInvariant());
-                File.WriteAllText(SettingsPath(), data); 
+                for (int i = 0; i < 7; i++)
+                    data += "," + starts[i].ToString(@"hh\:mm") + "-" + ends[i].ToString(@"hh\:mm");
+                data += "," + Hex(widgetBackground) + "," + Hex(CodexTabAccent) + "," + Hex(ClaudeTabAccent);
+                File.WriteAllText(SettingsPath(), data);
             } catch { }
         }
 
