@@ -83,9 +83,7 @@ namespace CodexUsageWidget
             widgetBackground = background;
             CodexTabAccent = codex;
             ClaudeTabAccent = claude;
-            foreach (Bitmap image in clockPanelCache.Values) image.Dispose();
-            clockPanelCache.Clear();
-            glyphSplitCache.Clear();
+            ClearPanels();
             BackColor = background;
             ForeColor = Neutral(255, 255, 255);
             Invalidate();
@@ -122,14 +120,139 @@ namespace CodexUsageWidget
         // Small text uses the Regular weight of the bundled font (thin Light
         // strokes blur at 5-7.5 pt); clock and large numbers keep Light.
         private static readonly FontFamily smallTextFamily = ResolveSmallTextFamily();
-        private static readonly Font clockFont = WidgetFont(22.5f, FontStyle.Regular);
-        private static readonly Font dateFont = WidgetFont(9.5f, FontStyle.Regular);
-        private static readonly Font statusFont = SmallTextFont(7.5f);
+        private const string DefaultTypeface = "Noto Sans";
+        private static readonly PrivateFontCollection notoFonts = new PrivateFontCollection();
+        private static readonly FontFamily notoFamily = LoadNoto();
+        private static Font clockFont, statusFont, labelFont, valueFont, smallFont, microFont;
         private static readonly Font buttonFont = WidgetFont(10f, FontStyle.Regular);
-        private static readonly Font labelFont = SmallTextFont(6.5f);
-        private static readonly Font valueFont = WidgetFont(11f, FontStyle.Regular);
-        private static readonly Font smallFont = SmallTextFont(6f);
-        private static readonly Font microFont = SmallTextFont(5f);
+        private string typeface = DefaultTypeface;
+        private static string activeTypeface;
+        private static float valueColumn = 48f;
+
+        private static FontFamily LoadNoto()
+        {
+            string file = Path.Combine(Application.StartupPath, "fonts", "NotoSans-Regular.ttf");
+            try
+            {
+                if (File.Exists(file))
+                {
+                    notoFonts.AddFontFile(file);
+                    return notoFonts.Families[0];
+                }
+                return new FontFamily(DefaultTypeface);
+            }
+            catch { return null; }
+        }
+
+        private static string LegacyTypeface
+        {
+            get { return smallTextFamily != null ? "Saira Condensed (Light + Regular)" : widgetFontName; }
+        }
+
+        private static Font CreateFace(string name, float size, bool small)
+        {
+            if (name == DefaultTypeface && notoFamily != null)
+                return new Font(notoFamily, size, FontStyle.Regular, GraphicsUnit.Point);
+            if (name == LegacyTypeface)
+                return small ? SmallTextFont(size) : WidgetFont(size, FontStyle.Regular);
+            return new Font(name, size, FontStyle.Regular, GraphicsUnit.Point);
+        }
+
+        private static Font FitFace(Graphics g, string name, float size, string sample, float limit, bool small)
+        {
+            Font font = CreateFace(name, size, small);
+            if (name == LegacyTypeface) return font;
+            using (StringFormat fmt = StringFormat.GenericTypographic)
+            {
+                float width = g.MeasureString(sample, font, PointF.Empty, fmt).Width;
+                if (width <= limit) return font;
+                font.Dispose();
+                return CreateFace(name, size * limit / width, small);
+            }
+        }
+
+        private void SetTypeface(string name)
+        {
+            if (name == DefaultTypeface && notoFamily == null) name = "Segoe UI";
+            if (name != LegacyTypeface && name != DefaultTypeface)
+            {
+                using (Font test = CreateFace(name, 10f, false))
+                    if (!string.Equals(test.Name, name, StringComparison.OrdinalIgnoreCase))
+                        name = notoFamily != null ? DefaultTypeface : "Segoe UI";
+            }
+            if (clockFont != null && activeTypeface == name) { typeface = name; return; }
+            Font[] previous = { clockFont, statusFont, labelFont, valueFont, smallFont, microFont };
+            activeTypeface = typeface = name;
+            // Reserve a little more space for percentages in wider typefaces.
+            valueColumn = name == LegacyTypeface ? 48f : 57f;
+            using (Bitmap sample = new Bitmap(1, 1))
+            using (Graphics g = Graphics.FromImage(sample))
+            {
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;
+                clockFont = FitFace(g, name, 22.5f, "00:00:00", 100f, false);
+                statusFont = FitFace(g, name, 7.5f, "May 30 · 100.00% · 23h 59m left", 155f, true);
+                labelFont = FitFace(g, name, 6.5f, "WK", 15f, true);
+                valueFont = FitFace(g, name, 11f, "88.8%", valueColumn - 18f, false);
+                smallFont = FitFace(g, name, 6f, "Wed 00:00", 42f, true);
+                microFont = FitFace(g, name, 5f, "100%", 21f, true);
+            }
+            foreach (Font old in previous) if (old != null) old.Dispose();
+            ClearPanels();
+        }
+
+        private static void ClearPanels()
+        {
+            foreach (Bitmap image in clockPanelCache.Values) image.Dispose();
+            clockPanelCache.Clear();
+            glyphSplitCache.Clear();
+        }
+
+        private ComboBox AddFontPicker(TabPage page, Button background)
+        {
+            page.Controls.Add(new Label { Text = "Font", Location = new Point(16, 188), AutoSize = true });
+            ComboBox picker = new ComboBox { AccessibleName = "Widget font", Location = new Point(71, 184),
+                Width = 227, DropDownWidth = 295, DropDownStyle = ComboBoxStyle.DropDownList,
+                MaxDropDownItems = 12, IntegralHeight = true };
+            if (notoFamily != null) picker.Items.Add(DefaultTypeface);
+            if (!picker.Items.Contains(LegacyTypeface)) picker.Items.Add(LegacyTypeface);
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LegacyTypeface };
+            if (notoFamily != null) names.Add(DefaultTypeface);
+            picker.BeginUpdate();
+            using (InstalledFontCollection installed = new InstalledFontCollection())
+            {
+                foreach (FontFamily family in installed.Families)
+                using (family)
+                {
+                    if (family.Name.StartsWith("@") || !family.IsStyleAvailable(FontStyle.Regular)
+                        || !names.Add(family.Name)) continue;
+                    picker.Items.Add(family.Name);
+                }
+            }
+            picker.EndUpdate();
+            if (!picker.Items.Contains(typeface)) picker.Items.Add(typeface);
+            picker.SelectedItem = typeface;
+            page.Controls.Add(picker);
+            Label preview = new Label { Text = "12:34:56   75%   Weekly", TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(16, 214), Size = new Size(282, 42), BackColor = background.BackColor,
+                ForeColor = background.ForeColor, UseCompatibleTextRendering = true };
+            background.BackColorChanged += delegate {
+                preview.BackColor = background.BackColor;
+                preview.ForeColor = IsLight(preview.BackColor) ? Color.Black : Color.White;
+            };
+            page.Controls.Add(preview);
+            Font previewFont = null;
+            EventHandler update = delegate {
+                Font old = previewFont;
+                previewFont = CreateFace((string)picker.SelectedItem, 12f, false);
+                preview.Font = previewFont;
+                if (old != null) old.Dispose();
+            };
+            picker.SelectedIndexChanged += update;
+            preview.Disposed += delegate { if (previewFont != null) previewFont.Dispose(); };
+            update(null, EventArgs.Empty);
+            return picker;
+        }
+
         private static readonly Hashtable clockPanelCache = new Hashtable();
         private bool dragging;
         private Point dragOffset;
@@ -199,6 +322,7 @@ namespace CodexUsageWidget
             Font = WidgetFont(9f, FontStyle.Regular);
             LoadSchedule(new string[0]);
             Location = LoadLocation();
+            SetTypeface(typeface);
 
             currentClockText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             previousClockText = currentClockText;
@@ -545,7 +669,7 @@ namespace CodexUsageWidget
                 using (Brush labelBrush = new SolidBrush(Neutral(169, 174, 183)))
                     g.DrawString(label, labelFont, labelBrush, section.X, y + 4, format);
                 // Right-aligned so the % signs of both rows line up in one column.
-                float valueRight = section.X + 48;
+                float valueRight = section.X + valueColumn;
                 string remainingText = data.FormatRemaining(now);
                 float remainingW = g.MeasureString(remainingText, valueFont, PointF.Empty, format).Width;
                 Color valueColor = !usable ? Neutral(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc);
@@ -570,7 +694,7 @@ namespace CodexUsageWidget
 
                 // Bar between the value and the right column; it ends a small gap
                 // before the widest right-column text of all four rows.
-                float barLeft = section.X + 54;
+                float barLeft = valueRight + 6;
                 float barRight = Math.Min(barLeft + BarLength, section.Right - rightColumnWidth - BarToColumnGap);
                 Rectangle bar = new Rectangle((int)barLeft, y + 7, (int)(barRight - barLeft), 4);
                 using (GraphicsPath path = RoundedRect(bar, 2))
@@ -1515,7 +1639,7 @@ namespace CodexUsageWidget
                 f.MaximizeBox = f.MinimizeBox = false;
                 TabControl tabs = new TabControl { Location = new Point(10, 10), Size = new Size(328, 344) };
                 TabPage time = new TabPage("Time") { UseVisualStyleBackColor = true };
-                TabPage colors = new TabPage("Color") { UseVisualStyleBackColor = true };
+                TabPage colors = new TabPage("Appearance") { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(time);
                 tabs.TabPages.Add(colors);
                 f.Controls.Add(tabs);
@@ -1547,8 +1671,10 @@ namespace CodexUsageWidget
                 Button bg = AddSwatch(colors, "Background", 22, widgetBackground);
                 Button codex = AddSwatch(colors, "Codex Theme", 74, CodexTabAccent);
                 Button claudeColor = AddSwatch(colors, "Claude Theme", 126, ClaudeTabAccent);
-                Button defaults = new Button { Text = "Restore Defaults", Location = new Point(152, 192), Size = new Size(146, 30) };
+                ComboBox picker = AddFontPicker(colors, bg);
+                Button defaults = new Button { Text = "Restore Defaults", Location = new Point(152, 268), Size = new Size(146, 30) };
                 defaults.Click += delegate {
+                    picker.SelectedItem = notoFamily != null ? DefaultTypeface : "Segoe UI";
                     SetSwatch(bg, DefaultBackground);
                     SetSwatch(codex, DefaultCodex);
                     SetSwatch(claudeColor, DefaultClaude);
@@ -1582,6 +1708,7 @@ namespace CodexUsageWidget
                         ends[d] = to[d].Value.TimeOfDay;
                     }
                     lunchStartTime = a;
+                    SetTypeface((string)picker.SelectedItem);
                     ApplyColors(bg.BackColor, codex.BackColor, claudeColor.BackColor);
                     lunchEndTime = b;
                     SaveLocation();
@@ -1659,6 +1786,9 @@ namespace CodexUsageWidget
                     else provider = UsageProvider.All;
                 }
                 LoadSchedule(values);
+                // Existing profiles predate the selector. Keep their original face.
+                typeface = values.Length > 18 && values[18].Trim().Length > 0
+                    ? Uri.UnescapeDataString(values[18].Trim()) : LegacyTypeface;
                 ApplyColors(ReadColor(values, 15, DefaultBackground), ReadColor(values, 16, DefaultCodex), ReadColor(values, 17, DefaultClaude));
                 foreach (Screen screen in Screen.AllScreens)
                     if (screen.WorkingArea.IntersectsWith(new Rectangle(saved, ClientSize))) return saved;
@@ -1682,6 +1812,7 @@ namespace CodexUsageWidget
                 for (int i = 0; i < 7; i++)
                     data += "," + starts[i].ToString(@"hh\:mm") + "-" + ends[i].ToString(@"hh\:mm");
                 data += "," + Hex(widgetBackground) + "," + Hex(CodexTabAccent) + "," + Hex(ClaudeTabAccent);
+                data += "," + Uri.EscapeDataString(typeface);
                 File.WriteAllText(SettingsPath(), data);
             } catch { }
         }

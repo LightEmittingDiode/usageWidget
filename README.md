@@ -21,9 +21,9 @@ Start-Process .\CodexUsageWidget.exe
 - `HH:mm:ss` 현재 시각과 영문 월·날짜 표시
 - 시계 옆 오른쪽 위에 `⏱`(설정)·`↻`(갱신)·`×`(숨기기) 버튼을 한 줄로 배치
 - 날짜·근무 퍼센트·퇴근 잔여시간을 시계 아래 한 줄(`Dec 03 · 54.80% · 4h 03m left`)로 표시
-- 기본 대체 글꼴은 HUMobydick, Segoe UI 순입니다. Saira Condensed를 사용하려면 `fonts` 폴더에 `SairaCondensed-Light.ttf`와 `SairaCondensed-Regular.ttf`를 넣으세요.
+- 새 설치의 기본 글꼴은 [Noto Sans Regular](fonts/NotoSans-Regular.ttf)입니다. Windows에 따로 설치할 필요가 없습니다. 위젯을 옮길 때 실행 파일과 함께 `fonts` 폴더도 복사하세요. [글꼴 라이선스](fonts/NotoSans-LICENSE.txt)
 - 글자는 ClearType(격자 맞춤)으로 그려 얇은 글꼴도 또렷하게 표시. 비교용으로 `CODEX_USAGE_WIDGET_TEXT_HINT`=`aa`(기존 회색조) / `gridfit` / `cleartype` 지정 가능
-  - 미리보기용: 환경 변수 `CODEX_USAGE_WIDGET_FONT_FILE`(.ttf 경로) 또는 `CODEX_USAGE_WIDGET_FONT`(설치된 글꼴 이름)로 다른 글꼴을 지정할 수 있음
+  - 기존 글꼴 설정을 유지하려면 업데이트할 때 기존 `fonts` 폴더에 새 파일을 추가하세요. Saira Condensed 조합은 `SairaCondensed-Light.ttf`와 `SairaCondensed-Regular.ttf`가 모두 필요합니다.
 - 항상 1.5배 크기로 시작하고, 더블클릭하면 1.5배 → 2배 → 1배 → 1.5배 순서로 크기를 전환
 - 남은 사용량이 내려가면 숫자가 빨간색으로 바뀐 뒤 15초 동안 흰색으로 복귀
 - 시계 숫자가 바뀔 때 기존 글꼴을 유지한 플랩 전환 효과 표시
@@ -44,8 +44,13 @@ Start-Process .\CodexUsageWidget.exe
 
 - **Time**에서 근무하는 요일을 체크하고 요일별 시작·종료 시각을 24시간제로 입력합니다. 체크를 해제하면 두 입력칸이 비활성화되고 해당 요일은 근무시간 계산에서 빠집니다. 종료 시각은 같은 날 시작 시각보다 늦어야 합니다.
 - **Lunch Start / Lunch End**는 모든 요일에 공통으로 적용됩니다. 5시간·주간 마커는 근무와 점심이 겹치는 시간만 제외합니다. 주간 기준은 서비스의 다음 초기화 직전 7일입니다.
-- **Color**에서 색상 버튼을 눌러 배경, Codex, Claude 색을 바꿉니다. 기본값은 각각 #131519, #70A4FF, #E88C64입니다. 주간 막대는 테마색을 회청색과 섞어 표시합니다.
-- **Restore Defaults**는 세 가지 색상만 초기화합니다. **Save**로 두 탭의 변경을 저장하거나 **Cancel**로 취소합니다.
+- **Appearance**에서 색상 버튼을 눌러 배경, Codex, Claude 색을 바꿉니다. 기본값은 각각 #131519, #70A4FF, #E88C64입니다. 주간 막대는 테마색을 회청색과 섞어 표시합니다.
+- **Appearance > Font**에서 Noto Sans 또는 Windows에 설치된 글꼴을 선택하고 미리보기로 확인합니다. 기존 사용자는 이전 글꼴을 유지합니다.
+- **Restore Defaults**는 글꼴과 세 가지 색상을 함께 초기화합니다. **Save**로 두 탭의 변경을 저장하거나 **Cancel**로 취소합니다.
+
+<img src="docs/usageWidget-NotoSans.png" width="282" alt="Noto Sans로 표시한 위젯 예시">
+
+*예시 사용량으로 렌더링한 Noto Sans 화면입니다.*
 
 ## 화면 전환: ALL · CODEX · CLAUDE
 
