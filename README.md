@@ -1,17 +1,23 @@
-# Codex Usage Widget
+﻿# Codex Usage Widget
 
 Codex(ChatGPT)와 Claude의 5시간·주간 남은 사용량과 초기화 시각을 한 화면에 상시 표시하는 Windows 위젯입니다.
 
+## Salary
+
+**설정 > 급여**(Configure > Salary)에서 급여 표시를 켜고 급여 단위와 세전 금액을 입력합니다.
+
+- **세후로 표시**(Show net pay)를 켜면 **공제율 (%)**(Tax rate)에 전체 공제율을 직접 입력할 수 있습니다. 0~100 사이에서 소수점 두 자리까지 입력하세요. 월급 3,000,000원에 12.5를 입력하면 월 2,625,000원을 기준으로 누적됩니다. 체크를 해제하면 세전 금액이 표시됩니다.
+- 급여를 입력하면 본인 포함 가족 1명, 비과세 급여 0원, 4대 보험 가입, 원천징수 100%를 가정해 예상 공제율을 계산합니다. **Detail…**에서 가족 수와 월 비과세액을 조정하면 월 예상 실수령액과 공제 항목을 확인할 수 있습니다. 공제율을 직접 수정할 수도 있습니다.
+- 예상액은 원천징수 기준이며 연말정산 확정 금액과 다를 수 있습니다. 공제 계산에 사용하는 요율과 상·하한, 간이세액표는 `payroll` 폴더에 포함됩니다. 확인된 마지막 값을 잠정 적용하는 기간에는 상세 화면에 안내합니다. 배포 시 실행 파일 옆에 이 폴더를 함께 두세요. 법령 변경을 자동으로 내려받지 않으므로 자료를 갱신해야 합니다.
+- **누적 기준**은 연초부터, 출근 시부터, 직접 지정 중 선택합니다. 출근 시부터는 출근 전과 휴무일에 0원으로 표시됩니다.
+- 연봉은 입력액, 월급은 12배, 일급은 해당 연도 예정 근무일 수, 시급은 해당 연도 점심을 뺀 예정 근무시간을 곱해 연간 금액을 계산합니다. 근무 시간 탭에 없는 공휴일·휴가는 자동으로 빼지 않습니다. 누적은 점심과 퇴근 후에도 해당 연도의 실제 초 수에 맞춰 균등하게 진행됩니다.
+- 처음 설정할 때는 선택한 시작 시점부터 현재 급여와 근무표를 적용합니다. 이후 급여와 요율 변경은 저장 시점부터 적용합니다. 세전·세후 누적 기록과 설정은 Windows 사용자별 DPAPI로 보호됩니다.
+
+설정 창 맨 아래 **간단 표시**를 켜면 선택한 서비스의 사용량과 막대만 표시합니다. 간단 표시에서는 위젯을 마우스 오른쪽 버튼으로 눌러 설정과 서비스 선택 메뉴를 열 수 있습니다. 드래그로 이동하고 더블 클릭으로 크기를 전환합니다.
+
 ## 실행
 
-Windows PowerShell 5.1에서 저장소 폴더를 열고 아래 명령을 실행하세요. Codex 사용량을 보려면 로그인된 Codex 환경이 필요합니다. Claude 연동은 아래 설정을 참고하세요.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
-Start-Process .\CodexUsageWidget.exe
-```
-
-우측 상단 `×`는 창을 숨깁니다. 위젯을 다시 열거나 완전히 종료하려면 시스템 트레이 메뉴를 사용하세요.
+먼저 `Build.ps1`을 실행해 빌드한 뒤 `CodexUsageWidget.exe`를 더블클릭하세요. 우측 상단 `×`는 창만 숨기며, 다시 열거나 완전히 종료하려면 시스템 트레이의 아이콘을 사용하세요.
 
 - 매분 `00초`·`20초`·`40초`에 자동 갱신(Codex 조회 + Claude 파일 다시 읽기)
 - `↻` 클릭 시 즉시 갱신(Claude도 바로 조회)
@@ -21,9 +27,11 @@ Start-Process .\CodexUsageWidget.exe
 - `HH:mm:ss` 현재 시각과 영문 월·날짜 표시
 - 시계 옆 오른쪽 위에 `⏱`(설정)·`↻`(갱신)·`×`(숨기기) 버튼을 한 줄로 배치
 - 날짜·근무 퍼센트·퇴근 잔여시간을 시계 아래 한 줄(`Dec 03 · 54.80% · 4h 03m left`)로 표시
-- 새 설치의 기본 글꼴은 [Noto Sans Regular](fonts/NotoSans-Regular.ttf)입니다. Windows에 따로 설치할 필요가 없습니다. 위젯을 옮길 때 실행 파일과 함께 `fonts` 폴더도 복사하세요. [글꼴 라이선스](fonts/NotoSans-LICENSE.txt)
+- **Configure > Language**에서 한국어 또는 English를 선택하고 Save를 누르면 위젯과 설정, 트레이 메뉴에 바로 적용됩니다. 기본 언어는 영어입니다. 한국어 화면에서는 **설정 > 언어**에서 변경 후 저장하세요.
+- **Configure > Appearance**에서 Font를 고르고 미리보기를 확인한 뒤 Save를 누릅니다. 기존 설정은 이전 글꼴을 유지합니다. 새 설치 시 기본 글꼴은 동봉된 Noto Sans Regular입니다. 실행 파일과 함께 `fonts` 폴더도 복사하세요.
+- **Restore Defaults**를 누르면 글꼴과 세 가지 색상이 함께 초기화됩니다. 색상은 유지하고 글꼴만 바꾸려면 Font에서 직접 선택하세요.
 - 글자는 ClearType(격자 맞춤)으로 그려 얇은 글꼴도 또렷하게 표시. 비교용으로 `CODEX_USAGE_WIDGET_TEXT_HINT`=`aa`(기존 회색조) / `gridfit` / `cleartype` 지정 가능
-  - 기존 글꼴 설정을 유지하려면 업데이트할 때 기존 `fonts` 폴더에 새 파일을 추가하세요. Saira Condensed 조합은 `SairaCondensed-Light.ttf`와 `SairaCondensed-Regular.ttf`가 모두 필요합니다.
+  - 기존 설정에서 사용하던 Saira Condensed (Light + Regular) 조합과 Windows에 설치된 글꼴을 선택할 수 있습니다.
 - 항상 1.5배 크기로 시작하고, 더블클릭하면 1.5배 → 2배 → 1배 → 1.5배 순서로 크기를 전환
 - 남은 사용량이 내려가면 숫자가 빨간색으로 바뀐 뒤 15초 동안 흰색으로 복귀
 - 시계 숫자가 바뀔 때 기존 글꼴을 유지한 플랩 전환 효과 표시
@@ -37,20 +45,6 @@ Start-Process .\CodexUsageWidget.exe
 - ALL 화면의 남은 % 숫자는 오른쪽 정렬해 % 기호가 한 줄로 맞춰짐
 - ALL 화면에서도 막대 아래에 흰 마커(창의 남은 시간)·노란 마커(남은 근무시간)의 % 값을 표시(가까우면 겹치지 않게 좌우로 벌림)
 - 근무 설정 기본값: 08:30 시작, 9시간, 화요일·목요일·금요일, 점심 11:45~13:00
-
-## Configure
-
-위젯의 시계 버튼이나 트레이 메뉴에서 **Configure**를 엽니다.
-
-- **Time**에서 근무하는 요일을 체크하고 요일별 시작·종료 시각을 24시간제로 입력합니다. 체크를 해제하면 두 입력칸이 비활성화되고 해당 요일은 근무시간 계산에서 빠집니다. 종료 시각은 같은 날 시작 시각보다 늦어야 합니다.
-- **Lunch Start / Lunch End**는 모든 요일에 공통으로 적용됩니다. 5시간·주간 마커는 근무와 점심이 겹치는 시간만 제외합니다. 주간 기준은 서비스의 다음 초기화 직전 7일입니다.
-- **Appearance**에서 색상 버튼을 눌러 배경, Codex, Claude 색을 바꿉니다. 기본값은 각각 #131519, #70A4FF, #E88C64입니다. 주간 막대는 테마색을 회청색과 섞어 표시합니다.
-- **Appearance > Font**에서 Noto Sans 또는 Windows에 설치된 글꼴을 선택하고 미리보기로 확인합니다. 기존 사용자는 이전 글꼴을 유지합니다.
-- **Restore Defaults**는 글꼴과 세 가지 색상을 함께 초기화합니다. **Save**로 두 탭의 변경을 저장하거나 **Cancel**로 취소합니다.
-
-<img src="docs/usageWidget-NotoSans.png" width="282" alt="Noto Sans로 표시한 위젯 예시">
-
-*예시 사용량으로 렌더링한 Noto Sans 화면입니다.*
 
 ## 화면 전환: ALL · CODEX · CLAUDE
 
@@ -79,7 +73,7 @@ Claude Code ──stdin JSON──▶ ClaudeStatusBridge.exe ──▶ %LOCALAPP
 
 1. `Build.ps1`을 실행해 `CodexUsageWidget.exe`와 `ClaudeStatusBridge.exe`를 빌드합니다(실행 중인 위젯은 먼저 종료).
 2. `Setup-ClaudeStatusLine.ps1`을 우클릭 → **PowerShell에서 실행**합니다.
-   - `ClaudeStatusBridge.exe`를 `%USERPROFILE%\.claude\codex-usage-widget\`에 복사하고, `%USERPROFILE%\.claude\settings.json`의 `statusLine.command`를 그 경로로 바꿉니다. 바꾸기 전 `settings.json`은 `settings.json.before-codex-usage-widget-<시각>.bak`으로 백업합니다(파일이 없었으면 새로 만들고 백업은 없습니다).
+   - `ClaudeStatusBridge.exe`를 `%USERPROFILE%\.claude\codex-usage-widget`에 복사하고, `%USERPROFILE%\.claude\settings.json`의 `statusLine.command`를 그 경로로 바꿉니다. 바꾸기 전 `settings.json`은 `settings.json.before-codex-usage-widget-<시각>.bak`으로 백업합니다(파일이 없었으면 새로 만들고 백업은 없습니다).
    - 이미 커스텀 Status Line이 있으면 그 명령을 `statusline-chain.json`에 저장하고, 브리지가 값을 기록한 뒤 같은 입력으로 그 명령을 실행해 출력을 그대로 보여 줍니다. `padding`·`refreshInterval`은 유지됩니다.
    - 기존 Status Line이 없으면 `[Opus] 5h 76.5% left · 7d 58.8% left` 같은 짧은 줄을 표시합니다.
 3. 터미널에서 Claude Code CLI(`claude`)로 메시지를 한 번 보내면 첫 응답 뒤부터 값이 들어옵니다.
@@ -87,6 +81,7 @@ Claude Code ──stdin JSON──▶ ClaudeStatusBridge.exe ──▶ %LOCALAPP
    - CLI 설치: `irm https://claude.ai/install.ps1 | iex` (설치 위치 `%USERPROFILE%\.local\bin`이 PATH에 있어야 함)
 
 자동 검증(빌드 + 샘플 JSON): `powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-ClaudeIntegration.ps1`  
+Claude Code에 마무리를 맡길 때는 `HANDOFF-ClaudeCode.md`를 읽게 하세요.
 
 상태 확인: `.\Setup-ClaudeStatusLine.ps1 -Status` · 원래대로 되돌리기: `.\Setup-ClaudeStatusLine.ps1 -Uninstall`
 브리지를 다시 빌드했다면 설치 경로로 복사되도록 `Setup-ClaudeStatusLine.ps1`을 다시 실행하세요.

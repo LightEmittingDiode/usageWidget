@@ -4,10 +4,11 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Widget (WinForms). Close the running widget first: Windows locks a running .exe.
 $source = Join-Path $here 'CodexUsageWidget.cs'
 $output = Join-Path $here 'CodexUsageWidget.exe'
-Add-Type -Path $source -OutputAssembly $output -OutputType WindowsApplication -ReferencedAssemblies @(
+Add-Type -Path @($source, (Join-Path $here 'Payroll.cs')) -OutputAssembly $output -OutputType WindowsApplication -ReferencedAssemblies @(
     'System.dll',
     'System.Core.dll',
     'System.Drawing.dll',
+    'System.Security.dll',
     'System.Windows.Forms.dll',
     'System.Web.Extensions.dll'
 )

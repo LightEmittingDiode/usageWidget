@@ -1,0 +1,90 @@
+{
+  "version": "2026-12-15.1",
+  "pensionBaseYear": 2025,
+  "pensionBase": 0.045,
+  "pensionStep": 0.0025,
+  "pensionCap": 0.065,
+  "limits": [
+    {
+      "from": 20250101,
+      "through": 20250630,
+      "min": 390000,
+      "max": 6170000
+    },
+    {
+      "from": 20250701,
+      "through": 20260630,
+      "min": 400000,
+      "max": 6370000
+    },
+    {
+      "from": 20260701,
+      "through": 20270630,
+      "min": 410000,
+      "max": 6590000
+    }
+  ],
+  "health": [
+    {
+      "from": 20250101,
+      "through": 20251231,
+      "min": 9890,
+      "max": 4504170
+    },
+    {
+      "from": 20260101,
+      "through": 20261231,
+      "min": 10080,
+      "max": 4591740
+    }
+  ],
+  "rates": [
+    {
+      "from": 20250101,
+      "through": 20251231,
+      "medical": 0.0709,
+      "care": 0.009182,
+      "employment": 0.009
+    },
+    {
+      "from": 20260101,
+      "through": 20261231,
+      "medical": 0.0719,
+      "care": 0.009448,
+      "employment": 0.009
+    },
+    {
+      "from": 20270101,
+      "through": 20271231,
+      "medical": 0.0719,
+      "care": 0.009994,
+      "employment": 0.009
+    }
+  ],
+  "tax": [
+    {
+      "from": 20240301,
+      "table": "tax-2024-03.csv",
+      "above": "over-10m.csv",
+      "child": [
+        12500,
+        29160,
+        25000
+      ],
+      "minimum": 1000,
+      "local": 0.1
+    },
+    {
+      "from": 20260301,
+      "table": "tax-2024-03.csv",
+      "above": "over-10m.csv",
+      "child": [
+        20830,
+        45830,
+        33330
+      ],
+      "minimum": 1000,
+      "local": 0.1
+    }
+  ]
+}

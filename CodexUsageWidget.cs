@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
+using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
@@ -16,12 +17,29 @@ namespace CodexUsageWidget
 {
     internal sealed class UsageWindow : Form
     {
+        // Only switch the running UI once the user saves the dialog.
+        private static bool korean;
+        private static readonly CultureInfo KoreanCulture = CultureInfo.GetCultureInfo("ko-KR");
+        private static string T(string english, string ko) { return korean ? ko : english; }
+
+        private static string WindowLabel(WindowData data)
+        {
+            return korean ? (data.Label == "WEEKLY" ? "주간" : "5시간") : data.Label;
+        }
+
+        private static string PayUnit(PayPeriod period)
+        {
+            return korean ? new[] { "시간", "일", "월", "년" }[(int)period] : period.ToString().ToLowerInvariant();
+        }
+
         // Table layout: clock + button row, one status line, work bar, tabs, then
         // the provider tables (ALL) or the two large cards (CODEX / CLAUDE).
         // Width fits the Saira Condensed text with small margins; the ALL-view
         // bars keep a fixed length (BarLength).
         private const int CompactWidth = 188;
         private const int CompactHeight = 233;
+        private bool simpleMode;
+        private int WidgetHeight { get { return simpleMode ? (provider == UsageProvider.All ? 112 : 60) : CompactHeight; } }
         private const float BarLength = 74f;
         // Clock glyph slot height (about 1.5x the clock font size in points).
         private const float ClockSlotHeight = 37f;
@@ -184,16 +202,18 @@ namespace CodexUsageWidget
             Font[] previous = { clockFont, statusFont, labelFont, valueFont, smallFont, microFont };
             activeTypeface = typeface = name;
             // Reserve a little more space for percentages in wider typefaces.
-            valueColumn = name == LegacyTypeface ? 48f : 57f;
+            valueColumn = (name == LegacyTypeface ? 48f : 57f) + (korean ? 6f : 0f);
             using (Bitmap sample = new Bitmap(1, 1))
             using (Graphics g = Graphics.FromImage(sample))
             {
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 clockFont = FitFace(g, name, 22.5f, "00:00:00", 100f, false);
-                statusFont = FitFace(g, name, 7.5f, "May 30 · 100.00% · 23h 59m left", 155f, true);
-                labelFont = FitFace(g, name, 6.5f, "WK", 15f, true);
-                valueFont = FitFace(g, name, 11f, "88.8%", valueColumn - 18f, false);
-                smallFont = FitFace(g, name, 6f, "Wed 00:00", 42f, true);
+                // Private Latin fonts may not have Hangul. Keep the selected face for clock and usage figures.
+                string textFace = korean ? "Malgun Gothic" : name;
+                statusFont = FitFace(g, textFace, 7.5f, T("May 30 · 100.00% · 23h 59m left", "12월 30일 · 100.00% · 23시간 59분 남음"), 155f, true);
+                labelFont = FitFace(g, textFace, 6.5f, T("WK", "5시간"), korean ? 21f : 15f, true);
+                valueFont = FitFace(g, name, 11f, "88.8%", valueColumn - (korean ? 24f : 18f), false);
+                smallFont = FitFace(g, textFace, 6f, T("Wed 00:00", "6일 23시간"), 42f, true);
                 microFont = FitFace(g, name, 5f, "100%", 21f, true);
             }
             foreach (Font old in previous) if (old != null) old.Dispose();
@@ -209,8 +229,8 @@ namespace CodexUsageWidget
 
         private ComboBox AddFontPicker(TabPage page, Button background)
         {
-            page.Controls.Add(new Label { Text = "Font", Location = new Point(16, 188), AutoSize = true });
-            ComboBox picker = new ComboBox { AccessibleName = "Widget font", Location = new Point(71, 184),
+            page.Controls.Add(new Label { Text = T("Font", "글꼴"), Location = new Point(16, 188), AutoSize = true });
+            ComboBox picker = new ComboBox { AccessibleName = T("Widget font", "위젯 글꼴"), Location = new Point(71, 184),
                 Width = 227, DropDownWidth = 295, DropDownStyle = ComboBoxStyle.DropDownList,
                 MaxDropDownItems = 12, IntegralHeight = true };
             if (notoFamily != null) picker.Items.Add(DefaultTypeface);
@@ -232,7 +252,7 @@ namespace CodexUsageWidget
             if (!picker.Items.Contains(typeface)) picker.Items.Add(typeface);
             picker.SelectedItem = typeface;
             page.Controls.Add(picker);
-            Label preview = new Label { Text = "12:34:56   75%   Weekly", TextAlign = ContentAlignment.MiddleCenter,
+            Label preview = new Label { Text = T("12:34:56   75%   Weekly", "12:34:56   75%   주간"), TextAlign = ContentAlignment.MiddleCenter,
                 Location = new Point(16, 214), Size = new Size(282, 42), BackColor = background.BackColor,
                 ForeColor = background.ForeColor, UseCompatibleTextRendering = true };
             background.BackColorChanged += delegate {
@@ -305,9 +325,14 @@ namespace CodexUsageWidget
         private Rectangle claudeSectionRect = Rectangle.Empty;
         private RectangleF claudeTabRect = RectangleF.Empty;
 
+        private static void AddMenuItem(ContextMenuStrip menu, string english, string ko, EventHandler click)
+        {
+            ToolStripItem item = menu.Items.Add(T(english, ko), null, click);
+            menu.Opening += delegate { item.Text = T(english, ko); };
+        }
+
         internal UsageWindow()
         {
-            Text = "Codex Usage";
             ClientSize = new Size(
                 (int)Math.Round(CompactWidth * uiScale),
                 (int)Math.Round(CompactHeight * uiScale));
@@ -321,7 +346,11 @@ namespace CodexUsageWidget
             Opacity = 0.96;
             Font = WidgetFont(9f, FontStyle.Regular);
             LoadSchedule(new string[0]);
-            Location = LoadLocation();
+            Point savedLocation = LoadLocation();
+            ClientSize = new Size((int)Math.Round(CompactWidth * uiScale), (int)Math.Round(WidgetHeight * uiScale));
+            Location = savedLocation;
+            Text = T("Codex Usage", "Codex 사용량");
+            RefreshLedger(DateTime.Now);
             SetTypeface(typeface);
 
             currentClockText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
@@ -331,6 +360,7 @@ namespace CodexUsageWidget
             clockTimer.Tick += delegate
             {
                 DateTime now = DateTime.Now;
+                RefreshLedger(now);
                 string nextClockText = now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
                 if (nextClockText != currentClockText)
                 {
@@ -368,17 +398,18 @@ namespace CodexUsageWidget
             FormClosing += OnFormClosing;
 
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("Refresh Now", null, delegate { RefreshClaude(); RefreshUsage(); StartClaudePoll(true); });
-            menu.Items.Add("Show Codex + Claude", null, delegate { SelectProvider(UsageProvider.All); });
-            menu.Items.Add("Show Codex", null, delegate { SelectProvider(UsageProvider.Codex); });
-            menu.Items.Add("Show Claude", null, delegate { SelectProvider(UsageProvider.Claude); });
-            menu.Items.Add("Configure", null, delegate { ShowSettingsForm(); });
-            menu.Items.Add("Show/Hide Widget", null, delegate { ToggleVisible(); });
+            AddMenuItem(menu, "Refresh Now", "지금 새로고침", delegate { RefreshClaude(); RefreshUsage(); StartClaudePoll(true); });
+            AddMenuItem(menu, "Show Codex + Claude", "Codex와 Claude 모두 보기", delegate { SelectProvider(UsageProvider.All); });
+            AddMenuItem(menu, "Show Codex", "Codex 보기", delegate { SelectProvider(UsageProvider.Codex); });
+            AddMenuItem(menu, "Show Claude", "Claude 보기", delegate { SelectProvider(UsageProvider.Claude); });
+            AddMenuItem(menu, "Configure", "설정", delegate { ShowSettingsForm(); });
+            AddMenuItem(menu, "Show/Hide Widget", "위젯 표시/숨기기", delegate { ToggleVisible(); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit", null, delegate { Close(); });
+            AddMenuItem(menu, "Exit", "종료", delegate { Close(); });
             tray.Icon = SystemIcons.Application;
-            tray.Text = "Codex Usage";
+            tray.Text = Text;
             tray.ContextMenuStrip = menu;
+            ContextMenuStrip = menu;
             tray.Visible = true;
             tray.DoubleClick += delegate { ToggleVisible(); };
 
@@ -427,6 +458,7 @@ namespace CodexUsageWidget
             if (next != UsageProvider.Codex) RefreshClaude();
             if (provider == next) return;
             provider = next;
+            if (simpleMode) ResizeWidget(false);
             HideInfoTip();
             SaveLocation();
             Invalidate();
@@ -484,11 +516,11 @@ namespace CodexUsageWidget
         {
             DateTime now = DateTime.Now;
             string codexPart = status.StartsWith("Connection failed")
-                ? "Codex offline"
-                : string.Format("Codex 5H {0}% W {1}%", fiveHour.Remaining, weekly.Remaining);
-            string claudePart = string.Format("Claude 5H {0} W {1}",
+                ? T("Codex offline", "Codex 연결 끊김")
+                : string.Format(T("Codex 5H {0}% W {1}%", "Codex 5시간 {0}% 주간 {1}%"), fiveHour.Remaining, weekly.Remaining);
+            string claudePart = string.Format(T("Claude 5H {0} W {1}", "Claude 5시간 {0} 주간 {1}"),
                 claude.FiveHour.FormatRemaining(now), claude.Weekly.FormatRemaining(now));
-            string text = codexPart + " | " + claudePart + " left";
+            string text = codexPart + " | " + claudePart + T(" left", " 남음");
             // NotifyIcon.Text throws above 63 characters on .NET Framework.
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
@@ -561,6 +593,7 @@ namespace CodexUsageWidget
             g.ScaleTransform(uiScale, uiScale);
 
             DateTime now = DateTime.Now;
+            if (simpleMode) { DrawSimpleWidget(g, now); return; }
             DrawFlapClock(g, 12, 8);
             
             DateTime todayStart = now.Date + starts[(int)now.DayOfWeek];
@@ -579,13 +612,14 @@ namespace CodexUsageWidget
             {
                 TimeSpan timeLeft = todayEnd - now;
                 leaveText = timeLeft.TotalHours >= 1 
-                    ? string.Format("{0}h {1}m", (int)timeLeft.TotalHours, timeLeft.Minutes)
-                    : string.Format("{0}m", (int)timeLeft.TotalMinutes);
+                    ? string.Format(T("{0}h {1}m", "{0}시간 {1}분"), (int)timeLeft.TotalHours, timeLeft.Minutes)
+                    : string.Format(T("{0}m", "{0}분"), (int)timeLeft.TotalMinutes);
             }
 
             UpdateFlapText(progressText, ref currentProgressText, ref previousProgressText, ref progressFlipStartedUtc);
             UpdateFlapText(leaveText, ref currentLeaveText, ref previousLeaveText, ref leaveFlipStartedUtc);
             DrawHeaderStatus(g, now, progressText, leaveText);
+
 
             DrawButton(g, ButtonRect(0), "\u00D7");
             DrawButton(g, ButtonRect(1), "\u21BB");
@@ -628,6 +662,55 @@ namespace CodexUsageWidget
             DrawUsageCard(g, new Rectangle(12, WeeklyCardTop, cardWidth, 62), activeWeekly, weeklyColor, ActiveWeeklyFlash(), weeklyWorkRatio);
         }
 
+        // The tray and right-click menu remain available in the compact view.
+        private void DrawSimpleWidget(Graphics g, DateTime now)
+        {
+            if (provider != UsageProvider.Claude)
+                DrawSimpleProvider(g, now, 7, "CODEX", CodexTabAccent, fiveHour, weekly,
+                    CodexFiveHourColor, CodexWeeklyColor, fiveHourFlashStartedUtc, weeklyFlashStartedUtc);
+            if (provider != UsageProvider.Codex)
+                DrawSimpleProvider(g, now, provider == UsageProvider.All ? 59 : 7, "CLAUDE", ClaudeTabAccent,
+                    claude.FiveHour, claude.Weekly, ClaudeFiveHourColor, ClaudeWeeklyColor,
+                    claudeFiveHourFlashStartedUtc, claudeWeeklyFlashStartedUtc);
+        }
+
+        private void DrawSimpleProvider(Graphics g, DateTime now, int y, string name, Color titleColor,
+            WindowData five, WindowData week, Color fiveColor, Color weekColor, DateTime fiveFlash, DateTime weekFlash)
+        {
+            using (Brush brush = new SolidBrush(titleColor))
+                g.DrawString(name, labelFont, brush, 10, y);
+            DrawSimpleRow(g, now, y+13, T("5H", "5시간"), five, fiveColor, fiveFlash);
+            DrawSimpleRow(g, now, y+31, T("WK", "주간"), week, weekColor, weekFlash);
+        }
+
+        private void DrawSimpleRow(Graphics g, DateTime now, int y, string label, WindowData data,
+            Color accent, DateTime flashStartedUtc)
+        {
+            bool usable = data.IsUsable(now);
+            bool stale = data.IsStale(now);
+            if (stale) accent = DimForStale(accent);
+            using (StringFormat fmt = (StringFormat)StringFormat.GenericTypographic.Clone())
+            using (Brush muted = new SolidBrush(Neutral(169,174,183)))
+            {
+                fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                g.DrawString(label, labelFont, muted, 10, y+3, fmt);
+                string amount = data.FormatRemaining(now);
+                float right = 77f;
+                float width = g.MeasureString(amount, valueFont, PointF.Empty, fmt).Width;
+                Color value = !usable ? Neutral(150,156,166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc);
+                using (Brush brush = new SolidBrush(value))
+                    g.DrawString(amount, valueFont, brush, right-width, y-1, fmt);
+                Rectangle bar = new Rectangle(83,y+5,94,4);
+                using (GraphicsPath track = RoundedRect(bar,2))
+                using (Brush brush = new SolidBrush(Neutral(51,55,63)))
+                    g.FillPath(brush,track);
+                int fill = usable ? Math.Max(0, Math.Min(bar.Width, (int)(bar.Width*data.RemainingExact/100.0))) : 0;
+                if (fill > 0)
+                    using (GraphicsPath path = RoundedRect(new Rectangle(bar.X,bar.Y,fill,bar.Height),2))
+                    using (Brush brush = new SolidBrush(accent)) g.FillPath(brush,path);
+            }
+        }
+
         // ALL view table for one provider: title line, then one row per window.
         // Columns: label | remaining % (right-aligned) | bar | time left / reset.
         private void DrawProviderSection(Graphics g, DateTime now, Rectangle rect, string title, Color accent, string info,
@@ -652,8 +735,8 @@ namespace CodexUsageWidget
                 }
             }
 
-            DrawCompactRow(g, now, rect, rect.Y + 13, "5H", five, fiveColor, fiveFlash, GetFiveHourWorkRatio(now, five));
-            DrawCompactRow(g, now, rect, rect.Y + 13 + SectionRowPitch, "WK", week, weekColor, weekFlash, GetScheduledWorkRatioUntilReset(now, week));
+            DrawCompactRow(g, now, rect, rect.Y + 13, T("5H", "5시간"), five, fiveColor, fiveFlash, GetFiveHourWorkRatio(now, five));
+            DrawCompactRow(g, now, rect, rect.Y + 13 + SectionRowPitch, T("WK", "주간"), week, weekColor, weekFlash, GetScheduledWorkRatioUntilReset(now, week));
         }
 
         private void DrawCompactRow(Graphics g, DateTime now, Rectangle section, int y, string label, WindowData data,
@@ -762,8 +845,8 @@ namespace CodexUsageWidget
         private static void RightColumnTexts(WindowData data, DateTime now, out string top, out string bottom)
         {
             if (data.IsUsable(now)) { top = FormatCompactLeft(data.ResetsAt, now); bottom = FormatCompactReset(data.ResetsAt, now); }
-            else if (data.IsAwaitingAfterReset(now)) { top = "awaiting"; bottom = "reset passed"; }
-            else { top = "no data"; bottom = ""; }
+            else if (data.IsAwaitingAfterReset(now)) { top = T("awaiting", "대기 중"); bottom = T("reset passed", "초기화됨"); }
+            else { top = T("no data", "정보 없음"); bottom = ""; }
         }
 
         // Widest right-column text across the four ALL-view rows, so all bars
@@ -814,8 +897,8 @@ namespace CodexUsageWidget
             if (unixSeconds <= 0) return "\u2014";
             DateTime local = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
             if (local.Date == now.Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
-            if ((local.Date - now.Date).TotalDays < 7) return local.ToString("ddd HH:mm", CultureInfo.InvariantCulture);
-            return local.ToString("MMM dd", CultureInfo.InvariantCulture);
+            if ((local.Date - now.Date).TotalDays < 7) return local.ToString("ddd HH:mm", korean ? KoreanCulture : CultureInfo.InvariantCulture);
+            return local.ToString(T("MMM dd", "M월 d일"), CultureInfo.InvariantCulture);
         }
 
         private static string FormatCompactLeft(long unixSeconds, DateTime now)
@@ -823,7 +906,7 @@ namespace CodexUsageWidget
             if (unixSeconds <= 0) return "\u2014";
             TimeSpan left = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime - now;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
-            if (left.TotalHours >= 24) return string.Format(CultureInfo.InvariantCulture, "{0}d {1}h", (int)left.TotalDays, left.Hours);
+            if (left.TotalHours >= 24) return string.Format(CultureInfo.InvariantCulture, T("{0}d {1}h", "{0}일 {1}시간"), (int)left.TotalDays, left.Hours);
             return string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", (int)left.TotalHours, left.Minutes);
         }
 
@@ -834,7 +917,7 @@ namespace CodexUsageWidget
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 float x = 12f;
                 float y = TabRowTop;
-                allTabRect = DrawTab(g, "ALL", x, y, provider == UsageProvider.All, Neutral(200, 204, 212), format);
+                allTabRect = DrawTab(g, T("ALL", "전체"), x, y, provider == UsageProvider.All, Neutral(200, 204, 212), format);
                 codexTabRect = DrawTab(g, "CODEX", allTabRect.Right + 6f, y, provider == UsageProvider.Codex, CodexTabAccent, format);
                 claudeTabRect = DrawTab(g, "CLAUDE", codexTabRect.Right + 6f, y, provider == UsageProvider.Claude, ClaudeTabAccent, format);
 
@@ -872,14 +955,14 @@ namespace CodexUsageWidget
         // otherwise drop a " (...)" suffix, then nothing.
         private static string ShortenStatus(string info)
         {
-            const string stalePrefix = "stale \u00B7 ";
+            string stalePrefix = T("stale \u00B7 ", "갱신 지연 · ");
             if (info.StartsWith(stalePrefix))
             {
                 string rest = info.Substring(stalePrefix.Length);
                 if (rest.Length == 8 && rest[2] == ':' && rest[5] == ':') return stalePrefix + rest.Substring(0, 5);
-                return "stale";
+                return T("stale", "갱신 지연");
             }
-            if (info == "stale") return "";
+            if (info == T("stale", "갱신 지연")) return "";
             int paren = info.IndexOf(" (", StringComparison.Ordinal);
             if (paren > 0) return info.Substring(0, paren);
             if (info.Length == 8 && info[2] == ':' && info[5] == ':') return info.Substring(0, 5);
@@ -888,7 +971,7 @@ namespace CodexUsageWidget
 
         private string CodexTabStatus()
         {
-            if (status.StartsWith("Connection failed")) return "offline";
+            if (status.StartsWith("Connection failed")) return T("offline", "연결 끊김");
             if (codexLastReadLocal == DateTime.MinValue) return "";
             return codexLastReadLocal.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         }
@@ -896,15 +979,15 @@ namespace CodexUsageWidget
         // Short status shown next to the tabs: when Claude Code last delivered a value.
         private string ClaudeTabStatus(DateTime now)
         {
-            if (!claude.FileFound) return claude.Error != null ? "read error" : "no data";
+            if (!claude.FileFound) return claude.Error != null ? T("read error", "읽기 오류") : T("no data", "정보 없음");
             long received = Math.Max(claude.FiveHour.ReceivedAt, claude.Weekly.ReceivedAt);
-            if (received <= 0) return claude.StatuslineSeenAt > 0 ? "waiting" : "no data";
+            if (received <= 0) return claude.StatuslineSeenAt > 0 ? T("waiting", "대기 중") : T("no data", "정보 없음");
             // Same format as Codex: the time the values were last refreshed.
             DateTime local = DateTimeOffset.FromUnixTimeSeconds(received).LocalDateTime;
             string text = local.Date == now.Date
                 ? local.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
-                : local.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture);
-            return ClaudeIsStale(now) ? "stale \u00B7 " + text : text;
+                : local.ToString(T("MMM dd HH:mm", "M월 d일 HH:mm"), CultureInfo.InvariantCulture);
+            return ClaudeIsStale(now) ? T("stale \u00B7 ", "갱신 지연 · ") + text : text;
         }
 
         private bool ClaudeIsStale(DateTime now)
@@ -930,6 +1013,23 @@ namespace CodexUsageWidget
             return ((int)age.TotalDays).ToString(CultureInfo.InvariantCulture) + "d";
         }
 
+        private static string LocalizedError(string message)
+        {
+            // Keep the original diagnostic when it comes from Windows or an external tool.
+            if (!korean) return message;
+            switch (message)
+            {
+                case "poll failed": return "자동 조회 실패";
+                case "claude CLI not found": return "Claude CLI를 찾을 수 없습니다.";
+                case "ClaudeStatusBridge.exe not found": return "ClaudeStatusBridge.exe를 찾을 수 없습니다.";
+                case "claude timed out": return "Claude 응답 시간 초과";
+                case "bridge timed out": return "Claude 연동 프로그램 응답 시간 초과";
+                case "claude request failed": return "Claude 요청 실패";
+                case "no usage in reply": return "응답에 사용량 정보가 없습니다.";
+                default: return message.Replace("invalid JSON", "잘못된 JSON 형식");
+            }
+        }
+
         private string BuildInfoTipText(UsageProvider which)
         {
             if (which == UsageProvider.All)
@@ -938,35 +1038,35 @@ namespace CodexUsageWidget
             StringBuilder sb = new StringBuilder();
             if (which == UsageProvider.Codex)
             {
-                sb.AppendLine("Codex \u2014 local Codex app-server (every 20 s)");
-                sb.Append("Last successful read: ").Append(codexLastReadLocal == DateTime.MinValue ? "\u2014" : codexLastReadLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-                if (status.StartsWith("Connection failed")) sb.AppendLine().Append("Last attempt failed");
+                sb.AppendLine(T("Codex \u2014 local Codex app-server (every 20 s)", "Codex — 로컬 Codex 서버에서 20초마다 조회"));
+                sb.Append(T("Last successful read: ", "마지막 조회 성공 시각 ")).Append(codexLastReadLocal == DateTime.MinValue ? "\u2014" : codexLastReadLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                if (status.StartsWith("Connection failed")) sb.AppendLine().Append(T("Last attempt failed", "최근 조회 실패"));
                 return sb.ToString();
             }
-            sb.AppendLine("Claude \u2014 headless Claude Code request every 1 min + status line");
-            sb.Append("Last poll OK: ").Append(claudePollOkLocal == DateTime.MinValue ? "\u2014" : claudePollOkLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-            if (claudePolling) sb.Append(" (polling now)");
+            sb.AppendLine(T("Claude \u2014 headless Claude Code request every 1 min + status line", "Claude — 매분 Claude Code 자동 요청 및 상태 표시줄 연동"));
+            sb.Append(T("Last poll OK: ", "마지막 자동 조회 성공 시각 ")).Append(claudePollOkLocal == DateTime.MinValue ? "\u2014" : claudePollOkLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            if (claudePolling) sb.Append(T(" (polling now)", " (조회 중)"));
             sb.AppendLine();
-            if (claudePollError != null) sb.Append("Last poll failed: ").AppendLine(claudePollError);
+            if (claudePollError != null) sb.Append(T("Last poll failed: ", "최근 자동 조회 실패 · ")).AppendLine(LocalizedError(claudePollError));
             AppendClaudeWindowLine(sb, claude.FiveHour, now);
             AppendClaudeWindowLine(sb, claude.Weekly, now);
-            sb.Append("Status line last ran: ").AppendLine(FormatUnixLocal(claude.StatuslineSeenAt));
-            sb.Append("Widget read file: ").Append(claude.ReadAtLocal == DateTime.MinValue ? "\u2014" : claude.ReadAtLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-            if (!claude.FileFound) sb.AppendLine().Append("No data file yet: run Setup-ClaudeStatusLine.ps1, then send a message in Claude Code.");
-            if (claude.Error != null) sb.AppendLine().Append("Read error: ").Append(claude.Error);
+            sb.Append(T("Status line last ran: ", "상태 표시줄 마지막 실행 시각 ")).AppendLine(FormatUnixLocal(claude.StatuslineSeenAt));
+            sb.Append(T("Widget read file: ", "위젯이 파일을 읽은 시각 ")).Append(claude.ReadAtLocal == DateTime.MinValue ? "\u2014" : claude.ReadAtLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            if (!claude.FileFound) sb.AppendLine().Append(T("No data file yet: run Setup-ClaudeStatusLine.ps1, then send a message in Claude Code.", "데이터가 없습니다. Setup-ClaudeStatusLine.ps1을 실행한 뒤 Claude Code에서 메시지를 보내세요."));
+            if (claude.Error != null) sb.AppendLine().Append(T("Read error: ", "읽기 오류 · ")).Append(LocalizedError(claude.Error));
             return sb.ToString();
         }
 
         private static void AppendClaudeWindowLine(StringBuilder sb, WindowData data, DateTime now)
         {
-            sb.Append(data.Label).Append(": ");
-            if (!data.HasValue) { sb.AppendLine("\u2014 (not received yet)"); return; }
+            sb.Append(WindowLabel(data)).Append(": ");
+            if (!data.HasValue) { sb.AppendLine(T("\u2014 (not received yet)", "— (아직 수신되지 않음)")); return; }
             if (data.IsAwaitingAfterReset(now))
-                sb.Append("\u2014 (reset ").Append(FormatUnixLocal(data.ResetsAt)).Append(" passed; last value ")
-                  .Append(data.FormatRemainingRaw()).Append(" left, waiting for Claude Code)");
+                sb.Append(T("\u2014 (reset ", "— (초기화 시각 ")).Append(FormatUnixLocal(data.ResetsAt)).Append(T(" passed; last value ", " 경과, 마지막 잔여량 "))
+                  .Append(data.FormatRemainingRaw()).Append(T(" left, waiting for Claude Code)", ", Claude Code 응답 대기 중)"));
             else
-                sb.Append(data.FormatRemaining(now)).Append(" left");
-            sb.Append(" \u00B7 received ").AppendLine(FormatUnixLocal(data.ReceivedAt));
+                sb.Append(data.FormatRemaining(now)).Append(T(" left", " 남음"));
+            sb.Append(T(" \u00B7 received ", " · 수신 시각 ")).AppendLine(FormatUnixLocal(data.ReceivedAt));
         }
 
         private static string FormatUnixLocal(long unixSeconds)
@@ -1039,7 +1139,8 @@ namespace CodexUsageWidget
             using (Brush brush = new SolidBrush(muted))
             {
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-                string date = now.ToString("MMM dd", CultureInfo.InvariantCulture);
+                if (salaryProfile.Enabled) { DrawPayStatus(g,now,progressText,leaveText,brush,format); return; }
+                string date = now.ToString(T("MMM dd", "M월 d일"), CultureInfo.InvariantCulture);
                 g.DrawString(date, statusFont, brush, startX, y, format);
                 float x = startX + g.MeasureString(date, statusFont, PointF.Empty, format).Width;
                 g.DrawString(separator, statusFont, brush, x, y, format);
@@ -1051,7 +1152,7 @@ namespace CodexUsageWidget
                     g.DrawString(separator, statusFont, brush, x, y, format);
                     x += g.MeasureString(separator, statusFont, PointF.Empty, format).Width;
                     x += DrawAnimatedText(g, previousLeaveText, leaveText, leaveFlipStartedUtc, statusFont, muted, x, y);
-                    g.DrawString(" left", statusFont, brush, x, y, format);
+                    g.DrawString(T(" left", " 남음"), statusFont, brush, x, y, format);
                 }
             }
         }
@@ -1356,7 +1457,7 @@ namespace CodexUsageWidget
             if (stale) accent = DimForStale(accent);
 
             using (Brush label = new SolidBrush(Neutral(169, 174, 183)))
-                g.DrawString(data.Label, labelFont, label, rect.X + 8, rect.Y + 5);
+                g.DrawString(WindowLabel(data), labelFont, label, rect.X + 8, rect.Y + 5);
             using (Brush value = new SolidBrush(!usable ? Neutral(150, 156, 166) : stale ? StaleValueColor : GetUsageValueColor(flashStartedUtc)))
                 g.DrawString(data.FormatRemaining(now), valueFont, value, rect.X + 7, rect.Y + 20);
 
@@ -1367,8 +1468,8 @@ namespace CodexUsageWidget
 
             string left;
             if (usable) left = FormatTimeLeft(data.ResetsAt);
-            else if (data.IsAwaitingAfterReset(now)) left = "reset \u00B7 awaiting data";
-            else left = "no data yet";
+            else if (data.IsAwaitingAfterReset(now)) left = T("reset \u00B7 awaiting data", "초기화 후 갱신 대기 중");
+            else left = T("no data yet", "정보 없음");
             SizeF leftSize = g.MeasureString(left, smallFont);
             using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
                 g.DrawString(left, smallFont, muted, rect.Right - leftSize.Width - 8, rect.Y + 23);
@@ -1407,6 +1508,292 @@ namespace CodexUsageWidget
             double totalWorkSeconds = GetEffectiveWorkSeconds(windowStart, reset);
             if (totalWorkSeconds <= 0) return null;
             return Math.Max(0.0, Math.Min(1.0, remainingWorkSeconds / totalWorkSeconds));
+        }
+
+        private enum PayPeriod { Hour, Day, Month, Year }
+        private const decimal MaxAmount = 999999999999m;
+        private static readonly Font wonFont = new Font("Malgun Gothic", 7.5f);
+        private SalaryProfile salaryProfile = new SalaryProfile();
+        private string protectedSalary;
+        private DateTime nextBoundary;
+        private bool salaryError;
+
+        private static string ProtectSalary(SalaryProfile profile)
+        {
+            string json = new JavaScriptSerializer().Serialize(profile);
+            return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(json), null, DataProtectionScope.CurrentUser));
+        }
+
+        private void LoadSalary(string data)
+        {
+            protectedSalary = data;
+            try
+            {
+                string raw = Encoding.UTF8.GetString(ProtectedData.Unprotect(
+                    Convert.FromBase64String(data), null, DataProtectionScope.CurrentUser));
+                SalaryProfile p;
+                if (raw.StartsWith("{")) p = new JavaScriptSerializer().Deserialize<SalaryProfile>(raw);
+                else
+                {
+                    // The old unchecked option accepted take-home input. Never tax it twice.
+                    string[] old = raw.Split('|');
+                    p = new SalaryProfile { Period=int.Parse(old[1]), Enabled=old[0]=="1",
+                        Amount=decimal.Parse(old[2], CultureInfo.InvariantCulture), Net=old[3]=="1" };
+                    if (old[3]=="0" && p.Amount>0) { p.Enabled=false; p.Amount=0; }
+                }
+                p.RestoreRate();
+                if (p.TaxRate < 0m || p.TaxRate > 100m) return;
+                if (p.Since<0 || p.Since>2 || p.Period<0 || p.Period>3 || p.Amount<0 || p.Amount>MaxAmount) return;
+                salaryProfile=p;
+            }
+            catch (Exception) { salaryError=true; }
+        }
+
+        private static bool TryWon(string text, out decimal amount)
+        {
+            amount=0;
+            text=text.Trim();
+            return System.Text.RegularExpressions.Regex.IsMatch(text, @"^(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})$") &&
+                decimal.TryParse(text,NumberStyles.AllowThousands,CultureInfo.InvariantCulture,out amount) && amount<=MaxAmount;
+        }
+
+        private DateTime SalaryStart(SalaryProfile p, DateTime now)
+        {
+            if (p.Since==0) return new DateTime(now.Year,1,1);
+            if (p.Since==2) return new DateTime(p.Custom);
+            int d=(int)now.DayOfWeek;
+            return workDays[d] ? now.Date+starts[d] : now.Date.AddDays(1);
+        }
+
+        private decimal AnnualPay(SalaryProfile p,int year)
+        {
+            if (p.Period==(int)PayPeriod.Year) return p.Amount;
+            if (p.Period==(int)PayPeriod.Month) return p.Amount*12m;
+            DateTime first=new DateTime(year,1,1), end=first.AddYears(1);
+            if (p.Period==(int)PayPeriod.Hour) return p.Amount*(decimal)GetEffectiveWorkSeconds(first,end)/3600m;
+            int days=0;
+            for(DateTime d=first;d<end;d=d.AddDays(1))
+                if(GetEffectiveWorkSeconds(d,d.AddDays(1))>0) days++;
+            return p.Amount*days;
+        }
+
+        private PayQuote Quote(SalaryProfile p, DateTime date, bool trace=false)
+        {
+            return new Payroll().Quote(date, AnnualPay(p,date.Year), p.Options, trace, korean);
+        }
+
+        private static DateTime NextYear(DateTime at)
+        {
+            return new DateTime(at.Year + 1, 1, 1);
+        }
+
+        // Keep past slices intact. Only the work calendar and seconds per year change at New Year.
+        private void UpdateLedger(SalaryProfile p, DateTime now)
+        {
+            DateTime first = SalaryStart(p, now);
+            if (first > now) first = now;
+            var saved = p.History;
+            if (saved.Count == 0 || first.Ticks < saved[0].Start)
+            {
+                DateTime until = saved.Count == 0 ? now : new DateTime(saved[0].Start);
+                p.History = new List<PaySlice>();
+                for (DateTime d = first; d < until; d = NextYear(d))
+                    p.Append(d, AnnualPay(p, d.Year));
+                p.History.AddRange(saved);
+            }
+            if (p.History.Count > 0)
+            {
+                DateTime last = new DateTime(p.History[p.History.Count - 1].Start);
+                for (DateTime d = NextYear(last); d < now; d = NextYear(d))
+                    p.Append(d, AnnualPay(p, d.Year));
+            }
+            p.Append(now, AnnualPay(p, now.Year));
+        }
+
+        private void RefreshLedger(DateTime now)
+        {
+            if (!salaryProfile.Enabled || now < nextBoundary) return;
+            try
+            {
+                UpdateLedger(salaryProfile, now);
+                protectedSalary = ProtectSalary(salaryProfile);
+                SaveLocation();
+                salaryError = false;
+                nextBoundary = NextYear(now);
+            }
+            catch (Exception)
+            {
+                salaryError = true;
+                nextBoundary = now.AddSeconds(5);
+            }
+        }
+
+        private string SalaryText(DateTime now)
+        {
+            if(salaryError) return "—";
+            decimal earned=salaryProfile.Accrued(SalaryStart(salaryProfile,now),now);
+            return Math.Round(earned,0,MidpointRounding.AwayFromZero).ToString("N0",CultureInfo.InvariantCulture);
+        }
+
+        private static float AnimatedWidth(Graphics g,string text,StringFormat fmt)
+        {
+            float w=0;
+            foreach(char ch in text) w+=g.MeasureString(ch.ToString(),statusFont,PointF.Empty,fmt).Width+0.25f;
+            return w;
+        }
+
+        private void DrawPayStatus(Graphics g,DateTime now,string progressText,string leaveText,Brush muted,StringFormat fmt)
+        {
+            string date=now.ToString(T("MMM dd", "M월 d일"),CultureInfo.InvariantCulture)+" · ";
+            string remaining=leaveText.Length==0 ? "" : " · "+leaveText;
+            string number=SalaryText(now);
+            float dateWidth=g.MeasureString(date,statusFont,PointF.Empty,fmt).Width;
+            float textWidth=dateWidth+AnimatedWidth(g,progressText,fmt)+AnimatedWidth(g,remaining,fmt);
+            float wonWidth=g.MeasureString("\u20A9",wonFont,PointF.Empty,fmt).Width+1;
+            float amountWidth=wonWidth+g.MeasureString(number,statusFont,PointF.Empty,fmt).Width;
+            float available=CompactWidth-24;
+            float scale=Math.Min(1,available/(textWidth+6+amountWidth));
+            GraphicsState state=g.Save();
+            g.TranslateTransform(12,StatusLineTop);
+            g.ScaleTransform(scale,1);
+            Color color=Neutral(155,161,172);
+            g.DrawString(date,statusFont,muted,0,0,fmt);
+            float x=dateWidth+DrawAnimatedText(g,previousProgressText,progressText,progressFlipStartedUtc,statusFont,color,dateWidth,0);
+            if(remaining.Length>0)
+                DrawAnimatedText(g," · "+previousLeaveText,remaining,leaveFlipStartedUtc,statusFont,color,x,0);
+            float left=available/scale-amountWidth;
+            using(Brush value=new SolidBrush(Neutral(145,151,162)))
+            {
+                g.DrawString("\u20A9",wonFont,value,left,0,fmt);
+                g.DrawString(number,statusFont,value,left+wonWidth,0,fmt);
+            }
+            g.Restore(state);
+        }
+
+
+        private static NumericUpDown Number(Control parent,int x,int y,int width,decimal minimum,decimal maximum,decimal value,int places)
+        {
+            NumericUpDown n=new NumericUpDown { Location=new Point(x,y),Width=width,Minimum=minimum,
+                Maximum=maximum,DecimalPlaces=places,Value=value,TextAlign=HorizontalAlignment.Right };
+            parent.Controls.Add(n);
+            return n;
+        }
+        private static Label Caption(Control parent,string text,int x,int y)
+        {
+            Label l=new Label { Text=text,Location=new Point(x,y),AutoSize=true };
+            parent.Controls.Add(l);
+            return l;
+        }
+
+        private static string Won(decimal value)
+        {
+            return "₩" + Math.Round(value, 0, MidpointRounding.AwayFromZero).ToString("N0", CultureInfo.InvariantCulture);
+        }
+
+        private Contributions EditContributions(Form owner, Contributions old, string grossText, PayPeriod period)
+        {
+            using (Form f = new Form())
+            using (ToolTip tip = new ToolTip())
+            {
+                f.Text = T("Deduction details", "공제 상세");
+                f.Font = SystemFonts.MessageBoxFont;
+                f.AutoScaleMode = AutoScaleMode.Dpi;
+                f.AutoScaleDimensions = new SizeF(96,96);
+                f.ClientSize = new Size(700, 485);
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.MaximizeBox = f.MinimizeBox = false;
+                f.BackColor = Color.FromArgb(250,250,251);
+                Color accent = Color.FromArgb(82,87,119);
+                Panel right = new Panel { Location = new Point(390,0), Size = new Size(310,485), BackColor = Color.White };
+                Panel heading = new Panel { Dock = DockStyle.Top, Height = 90, BackColor = accent };
+                right.Controls.Add(heading);
+                f.Controls.Add(right);
+                Font titleFont = new Font(f.Font,FontStyle.Bold);
+                Font valueFont = new Font(f.Font.FontFamily, 16f, FontStyle.Bold);
+                f.Disposed += delegate { titleFont.Dispose(); valueFont.Dispose(); };
+                Label header = Caption(heading,T("Estimated monthly take-home", "월 예상 실수령액"),18,14);
+                header.ForeColor=Color.White; header.Font=titleFont;
+                Label totalNet=Caption(heading,"—",18,39);
+                totalNet.ForeColor=Color.White; totalNet.Font=valueFont;
+                Label required=Caption(f,T("Salary", "급여 정보"),20,18); required.Font=titleFont;
+                Caption(f,T("Pay period", "급여 기준"),20,55);
+                Label unit=Caption(f,T("Per ", "기준  ")+PayUnit(period),20,79);
+                Caption(f,T("Gross amount", "세전 급여"),20,116);
+                TextBox grossDisplay=new TextBox { Text=grossText, Location=new Point(20,140), Width=335,
+                    TextAlign=HorizontalAlignment.Right, ReadOnly=true, BackColor=Color.White };
+                f.Controls.Add(grossDisplay);
+                Label source=Caption(f,T("Edit your pay in the Salary tab.", "급여 금액과 기준은 급여 탭에서 변경합니다."),20,169);
+                source.ForeColor=Color.DimGray;
+                f.Controls.Add(new Label { BorderStyle=BorderStyle.Fixed3D, Location=new Point(20,204), Size=new Size(335,2) });
+                Label optional=Caption(f,T("Deductions", "공제 조건"),20,224); optional.Font=titleFont;
+                Caption(f,T("Family (including you)", "부양가족 수 (본인 포함)"),20,257);
+                Caption(f,T("Children aged 8–20", "공제 대상 자녀 (8~20세)"),190,257);
+                NumericUpDown family=Number(f,20,281,125,1,999,Math.Max(1,old.Family),0);
+                NumericUpDown children=Number(f,190,281,125,0,998,Math.Max(0,old.Children),0);
+                Caption(f,T("Non-taxable pay / month (KRW)", "월 비과세 급여 (원)"),20,324);
+                TextBox exempt=new TextBox { Location=new Point(20,349), Width=240, TextAlign=HorizontalAlignment.Right,
+                    Text=old.Exempt.ToString("N0",CultureInfo.InvariantCulture) };
+                f.Controls.Add(exempt);
+                Label assumption=Caption(f,T("Other saved insurance and withholding settings are retained.", "기존 보험 가입·감면 및 원천징수 설정도 유지됩니다."),20,392);
+                assumption.ForeColor=Color.DimGray;
+                assumption.MaximumSize=new Size(340,0);
+                Label rightTitle=Caption(right,T("Monthly deductions", "월 공제액"),18,108); rightTitle.Font=titleFont;
+                string[] names={T("National pension","국민연금"),T("Health insurance","건강보험"),
+                    T("Long-term care","장기요양보험"),T("Employment insurance","고용보험"),
+                    T("Income tax","소득세"),T("Local income tax","지방소득세"),T("Total deductions","공제액 합계")};
+                Label[] amounts=new Label[names.Length];
+                for(int i=0;i<names.Length;i++)
+                {
+                    int y=139+i*34;
+                    Label name=Caption(right,names[i],18,y);
+                    if(i==names.Length-1) name.Font=titleFont;
+                    amounts[i]=new Label { Location=new Point(165,y-3),Size=new Size(125,22),
+                        TextAlign=ContentAlignment.MiddleRight,Text="—" };
+                    if(i==names.Length-1) amounts[i].Font=titleFont;
+                    right.Controls.Add(amounts[i]);
+                    if(i<names.Length-1) right.Controls.Add(new Label { BackColor=Color.FromArgb(232,232,235),
+                        Location=new Point(18,y+22),Size=new Size(272,1) });
+                }
+                Label status = new Label { Location=new Point(18,382),Size=new Size(276,40),ForeColor=Color.DimGray };
+                right.Controls.Add(status);
+                Button apply=new Button { Text=T("Apply","적용"),Location=new Point(125,439),Size=new Size(78,28),Enabled=false };
+                Button cancel=new Button { Text=T("Cancel","취소"),Location=new Point(211,439),Size=new Size(78,28),DialogResult=DialogResult.Cancel };
+                right.Controls.AddRange(new Control[]{apply,cancel});
+                f.AcceptButton=apply; f.CancelButton=cancel;
+                Contributions selected=null;
+                EventHandler recalculate=delegate {
+                    apply.Enabled=false; selected=null; totalNet.Text="—";
+                    foreach(Label item in amounts) item.Text="—";
+                    decimal gross, untaxed;
+                    if(!TryWon(grossText,out gross) || !TryWon(exempt.Text,out untaxed))
+                    {status.Text=T("Enter a valid amount in whole won.","금액을 0원 이상의 정수로 입력하세요.");return;}
+                    if(children.Value>=family.Value)
+                    {status.Text=T("Include children in the family count.","자녀를 포함한 부양가족 수를 입력하세요.");return;}
+                    try {
+                        Contributions c=new Contributions {
+                            Family=(int)family.Value,Children=(int)children.Value,Exempt=untaxed,Percent=old.Percent,
+                            Covered=(bool[])old.Covered.Clone(),Relief=(decimal[])old.Relief.Clone(),
+                            PensionBase=old.PensionBase,MedicalBase=old.MedicalBase,EmploymentBase=old.EmploymentBase
+                        };
+                        PayQuote q=Quote(new SalaryProfile { Amount=gross,Period=(int)period,Options=c },DateTime.Now);
+                        if(gross>0 && q.Annual==0) {status.Text=T("Set working hours in Time first.","먼저 근무 시간 탭에서 근무 시간을 설정하세요.");return;}
+                        decimal[] values={q.Pension,q.Medical,q.Care,q.Employment,q.Tax,q.Local,q.Total};
+                        for(int i=0;i<values.Length;i++) amounts[i].Text=Won(values[i]);
+                        totalNet.Text=Won(q.NetYear/12m);
+                        status.Text=q.Provisional
+                            ? T("Estimate · Some rates or limits are provisional.","예상액 · 일부 요율 또는 상하한은 잠정 적용")
+                            : T("Estimated monthly withholding.","월 원천징수 기준 예상액");
+                        selected=c; apply.Enabled=true;
+                    } catch(Exception) {status.Text=T("Check the payroll data files.","급여 계산용 데이터 파일을 확인하세요.");}
+                };
+                family.ValueChanged+=recalculate;
+                children.ValueChanged+=recalculate;
+                exempt.TextChanged+=recalculate;
+                apply.Click+=delegate {if(selected!=null) f.DialogResult=DialogResult.OK;};
+                recalculate(null,EventArgs.Empty);
+                return f.ShowDialog(owner)==DialogResult.OK && selected!=null ? selected : old;
+            }
         }
 
         private double GetEffectiveWorkSeconds(DateTime rangeStart, DateTime rangeEnd)
@@ -1504,9 +1891,9 @@ namespace CodexUsageWidget
             if (unixSeconds <= 0) return "\u2014";
             DateTime local = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
             DateTime now = DateTime.Now;
-            if (local.Date == now.Date) return "Today " + local.ToString("HH:mm");
-            if (local.Date == now.Date.AddDays(1)) return "Tomorrow " + local.ToString("HH:mm");
-            return local.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture);
+            if (local.Date == now.Date) return T("Today ", "오늘 ") + local.ToString("HH:mm");
+            if (local.Date == now.Date.AddDays(1)) return T("Tomorrow ", "내일 ") + local.ToString("HH:mm");
+            return local.ToString(T("MMM dd HH:mm", "M월 d일 HH:mm"), CultureInfo.InvariantCulture);
         }
 
         private static string FormatTimeLeft(long unixSeconds)
@@ -1514,13 +1901,13 @@ namespace CodexUsageWidget
             if (unixSeconds <= 0) return "\u2014";
             TimeSpan left = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime - DateTime.Now;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
-            return string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00} left", (int)Math.Floor(left.TotalHours), left.Minutes);
+            return string.Format(CultureInfo.InvariantCulture, T("{0:00}:{1:00} left", "{0:00}:{1:00} 남음"), (int)Math.Floor(left.TotalHours), left.Minutes);
         }
 
         private void OnMouseDown(object sender, MouseEventArgs e)
         {
             Point logical = ToLogicalPoint(e.Location);
-            if (e.Button == MouseButtons.Left && logical.Y < TabRowTop - 2 && !IsOverButton(logical))
+            if (e.Button == MouseButtons.Left && (simpleMode || (logical.Y < TabRowTop - 2 && !IsOverButton(logical))))
             {
                 dragging = true;
                 dragOffset = e.Location;
@@ -1530,7 +1917,7 @@ namespace CodexUsageWidget
         private void OnMouseMove(object sender, MouseEventArgs e)
         {
             if (dragging) Location = new Point(Cursor.Position.X - dragOffset.X, Cursor.Position.Y - dragOffset.Y);
-            else UpdateInfoTip(ToLogicalPoint(e.Location), e.Location);
+            else if (!simpleMode) UpdateInfoTip(ToLogicalPoint(e.Location), e.Location);
         }
 
         private void OnMouseUp(object sender, MouseEventArgs e)
@@ -1543,6 +1930,7 @@ namespace CodexUsageWidget
         private void OnMouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            if (simpleMode) return;
             Point logical = ToLogicalPoint(e.Location);
             if (allTabRect.Contains(logical)) { SelectProvider(UsageProvider.All); return; }
             if (codexTabRect.Contains(logical)) { SelectProvider(UsageProvider.Codex); return; }
@@ -1558,8 +1946,8 @@ namespace CodexUsageWidget
         {
             if (e.Button != MouseButtons.Left) return;
             Point logical = ToLogicalPoint(e.Location);
-            if (IsOverButton(logical)) return;
-            if (IsOverTabRow(logical)) return; // tab clicks must not also resize
+            if (!simpleMode && IsOverButton(logical)) return;
+            if (!simpleMode && IsOverTabRow(logical)) return; // tab clicks must not also resize
             ToggleScale();
         }
 
@@ -1570,6 +1958,13 @@ namespace CodexUsageWidget
 
         private void ToggleScale()
         {
+            ResizeWidget(true);
+            SaveLocation();
+            Invalidate();
+        }
+
+        private void ResizeWidget(bool cycleScale)
+        {
             Screen screen = Screen.FromControl(this);
             Rectangle area = screen.WorkingArea;
             bool anchorRight = Math.Abs(area.Right - Right) < Math.Abs(Left - area.Left);
@@ -1578,20 +1973,17 @@ namespace CodexUsageWidget
             int oldBottom = Bottom;
 
             // 1.5x -> 2x -> 1x -> 1.5x ...
-            if (uiScale < 1.25f) uiScale = 1.5f;
-            else if (uiScale < 1.75f) uiScale = 2f;
-            else uiScale = 1f;
+            if (cycleScale)
+                uiScale = uiScale < 1.25f ? 1.5f : uiScale < 1.75f ? 2f : 1f;
             ClientSize = new Size(
                 (int)Math.Round(CompactWidth * uiScale),
-                (int)Math.Round(CompactHeight * uiScale));
+                (int)Math.Round(WidgetHeight * uiScale));
 
             int nextX = anchorRight ? oldRight - Width : Left;
             int nextY = anchorBottom ? oldBottom - Height : Top;
             nextX = Math.Max(area.Left, Math.Min(area.Right - Width, nextX));
             nextY = Math.Max(area.Top, Math.Min(area.Bottom - Height, nextY));
             Location = new Point(nextX, nextY);
-            SaveLocation();
-            Invalidate();
         }
 
         private void LoadSchedule(string[] values)
@@ -1629,50 +2021,171 @@ namespace CodexUsageWidget
         {
             using (Form f = new Form())
             {
-                f.Text = "Configure";
+                f.Text = T("Configure", "설정");
                 f.Font = SystemFonts.MessageBoxFont;
                 f.AutoScaleMode = AutoScaleMode.Dpi;
                 f.AutoScaleDimensions = new SizeF(96, 96);
-                f.ClientSize = new Size(348, 412);
+                f.ClientSize = new Size(348, 442);
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.MaximizeBox = f.MinimizeBox = false;
                 TabControl tabs = new TabControl { Location = new Point(10, 10), Size = new Size(328, 344) };
-                TabPage time = new TabPage("Time") { UseVisualStyleBackColor = true };
-                TabPage colors = new TabPage("Appearance") { UseVisualStyleBackColor = true };
+                TabPage time = new TabPage(T("Time", "근무 시간")) { UseVisualStyleBackColor = true };
+                TabPage colors = new TabPage(T("Appearance", "화면 설정")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(time);
                 tabs.TabPages.Add(colors);
+                TabPage salary = new TabPage(T("Salary", "급여")) { UseVisualStyleBackColor = true };
+                tabs.TabPages.Add(salary);
+                TabPage language = new TabPage(T("Language", "언어")) { UseVisualStyleBackColor = true };
+                tabs.TabPages.Add(language);
+                string languageLabel = T("Display language", "표시 언어");
+                Caption(language, languageLabel, 16, 20);
+                ComboBox languages = new ComboBox {
+                    AccessibleName = languageLabel, Location = new Point(18, 45), Width = 280,
+                    DropDownStyle = ComboBoxStyle.DropDownList
+                };
+                languages.Items.AddRange(new string[] { "English", "한국어" });
+                languages.SelectedIndex = korean ? 1 : 0;
+                language.Controls.Add(languages);
+                Label languageHint = Caption(language, "", 16, 84);
+                languageHint.MaximumSize = new Size(286, 0);
+                EventHandler previewLanguage = delegate {
+                    languageHint.Text = languages.SelectedIndex == 1
+                        ? "저장하면 위젯과 설정이 한국어로 표시됩니다."
+                        : "Save to use English in the widget and settings.";
+                };
+                languages.SelectedIndexChanged += previewLanguage;
+                previewLanguage(null, EventArgs.Empty);
+
+                SalaryProfile current=salaryProfile;
+                Contributions options=current.Options ?? new Contributions();
+                bool automatic=current.AutoRate;
+                bool updatingRate=false;
+                CheckBox enablePay=new CheckBox { Text=T("Enable", "급여 표시"),Checked=current.Enabled,Location=new Point(16,12),AutoSize=true };
+                salary.Controls.Add(enablePay);
+                Label perLabel=Caption(salary,T("Per", "급여 단위"),14,48);
+                ComboBox per=new ComboBox { Location=new Point(114,44),Width=186,DropDownStyle=ComboBoxStyle.DropDownList };
+                per.Items.AddRange(korean ? new string[] { "시급", "일급", "월급", "연봉" } : Enum.GetNames(typeof(PayPeriod))); per.SelectedIndex=current.Period;
+                Label won=Caption(salary,T("\u20A9  Gross", "₩  세전 금액"),14,80);
+                TextBox pay=new TextBox { Location=new Point(114,77),Width=186,TextAlign=HorizontalAlignment.Right,
+                    Text=current.Amount.ToString("N0",CultureInfo.InvariantCulture),MaxLength=32 };
+                pay.Enter+=delegate { pay.SelectAll(); };
+                CheckBox tax = new CheckBox { Text=T("Show net pay", "세후로 표시"), Location=new Point(16,113),
+                    AutoSize=true, Checked=current.Net };
+                Label rateLabel = Caption(salary, T("Tax rate (%)", "공제율 (%)"), 14, 147);
+                TextBox rate = new TextBox { Location=new Point(114,144), Width=99, TextAlign=HorizontalAlignment.Right,
+                    AccessibleName=rateLabel.Text, ImeMode=ImeMode.Disable,
+                    Text=current.TaxRate.GetValueOrDefault().ToString("0.##",CultureInfo.InvariantCulture) };
+                rate.Enter += delegate { rate.SelectAll(); };
+                Button detail = new Button { Text=T("Detail...", "상세..."), Location=new Point(220,141), Size=new Size(80,27) };
+                salary.Controls.Add(detail);
+                Action calculateRate = delegate {
+                    decimal amount;
+                    if (!TryWon(pay.Text, out amount)) return;
+                    try {
+                        PayQuote q=Quote(new SalaryProfile {Period=per.SelectedIndex, Amount=amount, Options=options}, DateTime.Now);
+                        updatingRate=true;
+                        rate.Text=Math.Min(100m,Math.Max(0m,q.Deduction*100m)).ToString("0.00",CultureInfo.InvariantCulture);
+                    } catch (Exception) {
+                        MessageBox.Show(f,T("Unable to calculate. Check payroll data.", "계산할 수 없습니다. 급여 데이터를 확인하세요."));
+                    } finally {updatingRate=false;}
+                };
+                detail.Click += delegate {
+                    Contributions selected=EditContributions(f,options,pay.Text,(PayPeriod)per.SelectedIndex);
+                    if (!Object.ReferenceEquals(selected,options)) {options=selected;automatic=true;calculateRate();}
+                };
+                bool normalizingRate=false;
+                rate.TextChanged += delegate {
+                    if (normalizingRate) return;
+                    if (!updatingRate) automatic=false;
+                    string normalized = SalaryProfile.NormalizeRate(rate.Text);
+                    if (normalized != rate.Text)
+                    {
+                        int start=rate.SelectionStart, length=rate.SelectionLength;
+                        normalizingRate=true;
+                        try { rate.Text=normalized; rate.Select(start,length); }
+                        finally { normalizingRate=false; }
+                    }
+                };
+                pay.TextChanged += delegate { if (automatic) calculateRate(); };
+                per.SelectedIndexChanged += delegate { if (automatic) calculateRate(); };
+                if (automatic) calculateRate();
+
+                Label startLabel=Caption(salary,T("Since", "누적 기준"),14,181);
+                ComboBox since=new ComboBox { Location=new Point(114,178),Width=186,DropDownStyle=ComboBoxStyle.DropDownList };
+                since.Items.AddRange(new string[]{T("Start of year", "연초부터"),T("Work start", "출근 시부터"),T("Custom", "직접 지정")}); since.SelectedIndex=current.Since;
+                var custom=new DateTimePicker { Location=new Point(114,211),Width=186,Format=DateTimePickerFormat.Custom,
+                    CustomFormat="yyyy-MM-dd  HH:mm:ss",MinDate=new DateTime(2025,1,1),ShowUpDown=true,Value=new DateTime(current.Custom) };
+                var when=Caption(salary,T("Start time", "시작 일시"),14,215);
+                Label summary=new Label { Location=new Point(14,254),Size=new Size(290,54) };
+                salary.Controls.AddRange(new Control[]{per,pay,tax,rate,since,custom,summary});
+                string rateError = T("Enter 0 to 100 with up to two decimal places.", "공제율은 0~100 사이로 소수점 두 자리까지 입력하세요.");
+                EventHandler updatePay=delegate {
+                    perLabel.Enabled=per.Enabled=won.Enabled=pay.Enabled=tax.Enabled=
+                        startLabel.Enabled=since.Enabled=enablePay.Checked;
+                    rateLabel.Enabled=rate.Enabled=detail.Enabled=enablePay.Checked && tax.Checked;
+                    custom.Enabled=when.Enabled=enablePay.Checked && since.SelectedIndex==2;
+                    if (!enablePay.Checked) { summary.Text=""; return; }
+                    decimal amount, percent;
+                    if (!TryWon(pay.Text,out amount)) {
+                        summary.Text=T("Enter a non-negative amount in whole won.", "금액은 0원 이상 정수로 입력하세요."); return;
+                    }
+                    if (!SalaryProfile.TryRate(rate.Text, out percent) && tax.Checked) {
+                        summary.Text=rateError; return;
+                    }
+                    var sample = new SalaryProfile { Period=per.SelectedIndex, Amount=amount, TaxRate=percent };
+                    int year = DateTime.Now.Year;
+                    decimal annual = AnnualPay(sample,year);
+                    decimal shown = tax.Checked ? sample.AfterTax(amount) : amount;
+                    decimal perSecond = (tax.Checked ? sample.AfterTax(annual) : annual) / SalaryProfile.Seconds(year);
+                    string basis = tax.Checked ? T("Net pay", "세후 금액") : T("Gross pay", "세전 금액");
+                    summary.Text = string.Format(CultureInfo.InvariantCulture,
+                        T("{0}   {1} / {2}\r\n{3:N4} KRW/sec", "{0}   {1} / {2}\r\n초당 {3:N4}원"),
+                        basis, Won(shown), PayUnit((PayPeriod)per.SelectedIndex), perSecond);
+                };
+                rate.TextChanged+=updatePay;
+                enablePay.CheckedChanged+=updatePay;
+                tax.CheckedChanged+=updatePay;
+                pay.TextChanged+=updatePay;
+                per.SelectedIndexChanged+=updatePay;
+                since.SelectedIndexChanged+=updatePay;
+                salary.Enter+=updatePay;
+                updatePay(null,EventArgs.Empty);
+
                 f.Controls.Add(tabs);
-                time.Controls.Add(new Label { Text = "Work Day", Location = new Point(14, 12), AutoSize = true });
-                time.Controls.Add(new Label { Text = "Start", Location = new Point(126, 12), AutoSize = true });
-                time.Controls.Add(new Label { Text = "End", Location = new Point(218, 12), AutoSize = true });
+                CheckBox simpleOption = new CheckBox { Text=T("Simple Mode", "간단 표시"),
+                    Location=new Point(14, 360), AutoSize=true, Checked=simpleMode };
+                f.Controls.Add(simpleOption);
+                time.Controls.Add(new Label { Text = T("Work Day", "근무 요일"), Location = new Point(14, 12), AutoSize = true });
+                time.Controls.Add(new Label { Text = T("Start", "출근"), Location = new Point(126, 12), AutoSize = true });
+                time.Controls.Add(new Label { Text = T("End", "퇴근"), Location = new Point(218, 12), AutoSize = true });
                 CheckBox[] days = new CheckBox[7];
                 DateTimePicker[] from = new DateTimePicker[7], to = new DateTimePicker[7];
                 for (int row = 0; row < 7; row++)
                 {
                     int d = (row + 1) % 7;
                     int y = 36 + 29 * row;
-                    string name = ((DayOfWeek)d).ToString();
+                    string name = korean ? KoreanCulture.DateTimeFormat.GetDayName((DayOfWeek)d) : ((DayOfWeek)d).ToString();
                     days[d] = new CheckBox { Text = name, AutoSize = true, Location = new Point(16, y + 2), Checked = workDays[d] };
                     time.Controls.Add(days[d]);
-                    from[d] = TimeInput(time, 128, y, starts[d], name + " start");
-                    to[d] = TimeInput(time, 220, y, ends[d], name + " end");
+                    from[d] = TimeInput(time, 128, y, starts[d], name + T(" start", " 출근"));
+                    to[d] = TimeInput(time, 220, y, ends[d], name + T(" end", " 퇴근"));
                     from[d].Enabled = to[d].Enabled = days[d].Checked;
                     days[d].CheckedChanged += delegate { from[d].Enabled = to[d].Enabled = days[d].Checked; };
                 }
                 time.Controls.Add(new Label { BorderStyle = BorderStyle.Fixed3D, Location = new Point(16, 244), Size = new Size(286, 2) });
-                time.Controls.Add(new Label { Text = "Lunch Start:", Location = new Point(14, 258), AutoSize = true });
-                time.Controls.Add(new Label { Text = "Lunch End:", Location = new Point(14, 287), AutoSize = true });
+                time.Controls.Add(new Label { Text = T("Lunch Start:", "점심 시작"), Location = new Point(14, 258), AutoSize = true });
+                time.Controls.Add(new Label { Text = T("Lunch End:", "점심 종료"), Location = new Point(14, 287), AutoSize = true });
                 TextBox lunchA = new TextBox { Location = new Point(128, 255), Width = 82, Text = lunchStartTime.ToString(@"hh\:mm") };
                 TextBox lunchB = new TextBox { Location = new Point(128, 284), Width = 82, Text = lunchEndTime.ToString(@"hh\:mm") };
-                Button save = new Button { Text = "Save", Location = new Point(162, 368), Size = new Size(82, 28) };
-                Button cancel = new Button { Text = "Cancel", Location = new Point(254, 368), Size = save.Size, DialogResult = DialogResult.Cancel };
+                Button save = new Button { Text = T("Save", "저장"), Location = new Point(162, 398), Size = new Size(82, 28) };
+                Button cancel = new Button { Text = T("Cancel", "취소"), Location = new Point(254, 398), Size = save.Size, DialogResult = DialogResult.Cancel };
                 time.Controls.AddRange(new Control[] { lunchA, lunchB });
-                Button bg = AddSwatch(colors, "Background", 22, widgetBackground);
-                Button codex = AddSwatch(colors, "Codex Theme", 74, CodexTabAccent);
-                Button claudeColor = AddSwatch(colors, "Claude Theme", 126, ClaudeTabAccent);
+                Button bg = AddSwatch(colors, T("Background", "배경색"), 22, widgetBackground);
+                Button codex = AddSwatch(colors, T("Codex Theme", "Codex 테마색"), 74, CodexTabAccent);
+                Button claudeColor = AddSwatch(colors, T("Claude Theme", "Claude 테마색"), 126, ClaudeTabAccent);
                 ComboBox picker = AddFontPicker(colors, bg);
-                Button defaults = new Button { Text = "Restore Defaults", Location = new Point(152, 268), Size = new Size(146, 30) };
+                Button defaults = new Button { Text = T("Restore Defaults", "기본값 복원"), Location = new Point(152, 268), Size = new Size(146, 30) };
                 defaults.Click += delegate {
                     picker.SelectedItem = notoFamily != null ? DefaultTypeface : "Segoe UI";
                     SetSwatch(bg, DefaultBackground);
@@ -1689,17 +2202,44 @@ namespace CodexUsageWidget
                         || !TimeSpan.TryParseExact(lunchB.Text, @"hh\:mm", CultureInfo.InvariantCulture, out b) || a >= b)
                     {
                         tabs.SelectedTab = time; lunchA.Focus();
-                        MessageBox.Show(f, "Enter lunch times in HH:mm format with start before end.");
+                        MessageBox.Show(f, T("Enter lunch times in HH:mm format with start before end.", "점심 시간을 HH:mm 형식으로 입력하세요. 종료 시각은 시작 시각보다 늦어야 합니다."));
                         return;
                     }
                     for (int d = 0; d < 7; d++)
                         if (days[d].Checked && from[d].Value.TimeOfDay >= to[d].Value.TimeOfDay)
                         {
                             tabs.SelectedTab = time;
-                            MessageBox.Show(f, days[d].Text + " must end after it starts on the same day.");
+                            MessageBox.Show(f, days[d].Text + T(" must end after it starts on the same day.", " 퇴근 시각은 같은 날의 출근 시각보다 늦어야 합니다."));
                             to[d].Focus();
                             return;
                         }
+                    decimal amount;
+                    if (!TryWon(pay.Text,out amount))
+                    {
+                        tabs.SelectedTab=salary;
+                        MessageBox.Show(f,T("Enter a non-negative amount in whole won (up to 12 digits).", "금액은 0원 이상, 최대 12자리의 정수로 입력하세요."));
+                        pay.Focus(); return;
+                    }
+                    decimal percent;
+                    if (!SalaryProfile.TryRate(rate.Text, out percent))
+                    {
+                        if (rate.Enabled)
+                        {
+                            tabs.SelectedTab=salary;
+                            MessageBox.Show(f,rateError);
+                            rate.Focus(); rate.SelectAll(); return;
+                        }
+                        percent=current.TaxRate.GetValueOrDefault();
+                    }
+                    DateTime changed=DateTime.Now;
+                    RefreshLedger(changed);
+                    var updated=new SalaryProfile { Enabled=enablePay.Checked, Amount=amount, Net=tax.Checked,
+                        Period=per.SelectedIndex, Since=since.SelectedIndex, Custom=custom.Value.Ticks,
+                        TaxRate=percent, Options=options, AutoRate=automatic, History=new List<PaySlice>(salaryProfile.History) };
+                    var oldDays=(bool[])workDays.Clone();
+                    var oldStarts=(TimeSpan[])starts.Clone();
+                    var oldEnds=(TimeSpan[])ends.Clone();
+                    TimeSpan oldLunchA=lunchStartTime,oldLunchB=lunchEndTime;
                     for (int d = 0; d < 7; d++)
                     {
                         workDays[d] = days[d].Checked;
@@ -1708,10 +2248,43 @@ namespace CodexUsageWidget
                         ends[d] = to[d].Value.TimeOfDay;
                     }
                     lunchStartTime = a;
+                    lunchEndTime = b;
+                    try {
+                        if(updated.Enabled) UpdateLedger(updated,changed);
+                        protectedSalary=ProtectSalary(updated);
+                    }
+                    catch(Exception) {
+                        oldDays.CopyTo(workDays,0);oldStarts.CopyTo(starts,0);oldEnds.CopyTo(ends,0);
+                        lunchStartTime=oldLunchA;lunchEndTime=oldLunchB;
+                        tabs.SelectedTab=salary;
+                        MessageBox.Show(f,T("Could not save pay settings. Check Windows account protection.", "급여 설정을 저장할 수 없습니다. Windows 계정 보호 설정을 확인하세요."));
+                        return;
+                    }
+                    salaryProfile=updated;
+                    nextBoundary=NextYear(changed);
+                    salaryError=false;
+                    if (korean != (languages.SelectedIndex == 1))
+                    {
+                        korean = languages.SelectedIndex == 1;
+                        activeTypeface = null;
+                        previousLeaveText = currentLeaveText = "";
+                        HideInfoTip();
+                        Text = T("Codex Usage", "Codex 사용량");
+                        UpdateTrayText();
+                    }
+                    if (simpleMode != simpleOption.Checked)
+                    {
+                        simpleMode = simpleOption.Checked;
+                        allTabRect = codexTabRect = claudeTabRect = RectangleF.Empty;
+                        codexSectionRect = claudeSectionRect = Rectangle.Empty;
+                        HideInfoTip();
+                        ResizeWidget(false);
+                    }
                     SetTypeface((string)picker.SelectedItem);
                     ApplyColors(bg.BackColor, codex.BackColor, claudeColor.BackColor);
-                    lunchEndTime = b;
-                    SaveLocation();
+                    if (!SaveLocation())
+                        MessageBox.Show(f, T("Changes are in memory only. Check free disk space and save again.",
+                            "변경 사항이 현재 실행 중인 위젯에만 적용됐습니다. 디스크 여유 공간을 확인한 뒤 다시 저장하세요."));
                     Invalidate();
                     f.DialogResult = DialogResult.OK;
                 };
@@ -1786,6 +2359,9 @@ namespace CodexUsageWidget
                     else provider = UsageProvider.All;
                 }
                 LoadSchedule(values);
+                korean = values.Length > 20 && values[20].Trim() == "ko";
+                simpleMode = values.Length > 21 && values[21].Trim() == "1";
+                if (values.Length > 19 && values[19].Length > 0) LoadSalary(values[19]);
                 // Existing profiles predate the selector. Keep their original face.
                 typeface = values.Length > 18 && values[18].Trim().Length > 0
                     ? Uri.UnescapeDataString(values[18].Trim()) : LegacyTypeface;
@@ -1798,7 +2374,7 @@ namespace CodexUsageWidget
             return new Point(area.Right - ClientSize.Width - 20, area.Bottom - ClientSize.Height - 20);
         }
 
-        private void SaveLocation()
+        private bool SaveLocation()
         {
             try {
                 StringBuilder savedDays = new StringBuilder();
@@ -1813,8 +2389,20 @@ namespace CodexUsageWidget
                     data += "," + starts[i].ToString(@"hh\:mm") + "-" + ends[i].ToString(@"hh\:mm");
                 data += "," + Hex(widgetBackground) + "," + Hex(CodexTabAccent) + "," + Hex(ClaudeTabAccent);
                 data += "," + Uri.EscapeDataString(typeface);
-                File.WriteAllText(SettingsPath(), data);
-            } catch { }
+                // Keep the salary slot even when empty so legacy field indices stay stable.
+                data += "," + protectedSalary + "," + (korean ? "ko" : "en") + "," + (simpleMode ? "1" : "0");
+                // A failed write (e.g. a full drive) must not truncate the previous settings.
+                string path = SettingsPath();
+                string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, data);
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+                return true;
+            } catch { return false; }
         }
 
         // Text smoothing for everything except the clock/flap panels (which are
