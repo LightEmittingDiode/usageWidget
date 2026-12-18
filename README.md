@@ -17,7 +17,7 @@ Codex(ChatGPT)와 Claude의 5시간·주간 남은 사용량과 초기화 시각
 
 ## 실행
 
-먼저 `Build.ps1`을 실행해 빌드한 뒤 `CodexUsageWidget.exe`를 더블클릭하세요. 우측 상단 `×`는 창만 숨기며, 다시 열거나 완전히 종료하려면 시스템 트레이의 아이콘을 사용하세요.
+먼저 [Windows 위젯 다운로드](downloads/usageWidget-windows.zip)를 받고 압축을 푼 뒤 `CodexUsageWidget.exe`를 더블클릭하세요. 소스에서 빌드하려면 `Build.ps1`을 실행하세요. 우측 상단 `×`는 창만 숨기며, 다시 열거나 완전히 종료하려면 시스템 트레이의 아이콘을 사용하세요.
 
 - 매분 `00초`·`20초`·`40초`에 자동 갱신(Codex 조회 + Claude 파일 다시 읽기)
 - `↻` 클릭 시 즉시 갱신(Claude도 바로 조회)
@@ -28,10 +28,10 @@ Codex(ChatGPT)와 Claude의 5시간·주간 남은 사용량과 초기화 시각
 - 시계 옆 오른쪽 위에 `⏱`(설정)·`↻`(갱신)·`×`(숨기기) 버튼을 한 줄로 배치
 - 날짜·근무 퍼센트·퇴근 잔여시간을 시계 아래 한 줄(`Dec 03 · 54.80% · 4h 03m left`)로 표시
 - **Configure > Language**에서 한국어 또는 English를 선택하고 Save를 누르면 위젯과 설정, 트레이 메뉴에 바로 적용됩니다. 기본 언어는 영어입니다. 한국어 화면에서는 **설정 > 언어**에서 변경 후 저장하세요.
-- **Configure > Appearance**에서 Font를 고르고 미리보기를 확인한 뒤 Save를 누릅니다. 기존 설정은 이전 글꼴을 유지합니다. 새 설치 시 기본 글꼴은 동봉된 Noto Sans Regular입니다. 실행 파일과 함께 `fonts` 폴더도 복사하세요.
+- **Configure > Appearance**에서 Font를 고르고 미리보기를 확인한 뒤 Save를 누릅니다. 기존 설정은 이전 글꼴을 유지합니다. 새 설치 시 기본 글꼴은 동봉된 Saira Condensed Light와 Regular입니다. Noto Sans를 포함한 다른 글꼴도 선택할 수 있습니다. 실행 파일과 함께 `fonts` 폴더를 유지하세요.
 - **Restore Defaults**를 누르면 글꼴과 세 가지 색상이 함께 초기화됩니다. 색상은 유지하고 글꼴만 바꾸려면 Font에서 직접 선택하세요.
 - 글자는 ClearType(격자 맞춤)으로 그려 얇은 글꼴도 또렷하게 표시. 비교용으로 `CODEX_USAGE_WIDGET_TEXT_HINT`=`aa`(기존 회색조) / `gridfit` / `cleartype` 지정 가능
-  - 기존 설정에서 사용하던 Saira Condensed (Light + Regular) 조합과 Windows에 설치된 글꼴을 선택할 수 있습니다.
+  - 동봉된 Saira Condensed는 SIL Open Font License 1.1로 제공되며 `fonts/SairaCondensed-LICENSE.txt`에 저작권과 라이선스가 포함되어 있습니다.
 - 항상 1.5배 크기로 시작하고, 더블클릭하면 1.5배 → 2배 → 1배 → 1.5배 순서로 크기를 전환
 - 남은 사용량이 내려가면 숫자가 빨간색으로 바뀐 뒤 15초 동안 흰색으로 복귀
 - 시계 숫자가 바뀔 때 기존 글꼴을 유지한 플랩 전환 효과 표시

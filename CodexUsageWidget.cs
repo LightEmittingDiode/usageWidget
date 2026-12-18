@@ -143,7 +143,7 @@ namespace CodexUsageWidget
         private static readonly FontFamily notoFamily = LoadNoto();
         private static Font clockFont, statusFont, labelFont, valueFont, smallFont, microFont;
         private static readonly Font buttonFont = WidgetFont(10f, FontStyle.Regular);
-        private string typeface = DefaultTypeface;
+        private string typeface = LegacyTypeface;
         private static string activeTypeface;
         private static float valueColumn = 48f;
 
@@ -2173,6 +2173,20 @@ namespace CodexUsageWidget
                     from[d].Enabled = to[d].Enabled = days[d].Checked;
                     days[d].CheckedChanged += delegate { from[d].Enabled = to[d].Enabled = days[d].Checked; };
                 }
+                Font todayFont = new Font(f.Font, FontStyle.Bold);
+                System.Windows.Forms.Timer todayTimer = new System.Windows.Forms.Timer { Interval = 30000 };
+                DayOfWeek markedDay = (DayOfWeek)(-1);
+                EventHandler markToday = delegate {
+                    DayOfWeek today = DateTime.Now.DayOfWeek;
+                    if (today == markedDay) return;
+                    markedDay = today;
+                    for (int d = 0; d < days.Length; d++)
+                        days[d].Font = d == (int)today ? todayFont : f.Font;
+                };
+                todayTimer.Tick += markToday;
+                f.Disposed += delegate { todayTimer.Dispose(); todayFont.Dispose(); };
+                markToday(null, EventArgs.Empty);
+                todayTimer.Start();
                 time.Controls.Add(new Label { BorderStyle = BorderStyle.Fixed3D, Location = new Point(16, 244), Size = new Size(286, 2) });
                 time.Controls.Add(new Label { Text = T("Lunch Start:", "점심 시작"), Location = new Point(14, 258), AutoSize = true });
                 time.Controls.Add(new Label { Text = T("Lunch End:", "점심 종료"), Location = new Point(14, 287), AutoSize = true });
@@ -2187,7 +2201,7 @@ namespace CodexUsageWidget
                 ComboBox picker = AddFontPicker(colors, bg);
                 Button defaults = new Button { Text = T("Restore Defaults", "기본값 복원"), Location = new Point(152, 268), Size = new Size(146, 30) };
                 defaults.Click += delegate {
-                    picker.SelectedItem = notoFamily != null ? DefaultTypeface : "Segoe UI";
+                    picker.SelectedItem = LegacyTypeface;
                     SetSwatch(bg, DefaultBackground);
                     SetSwatch(codex, DefaultCodex);
                     SetSwatch(claudeColor, DefaultClaude);
@@ -2431,7 +2445,7 @@ namespace CodexUsageWidget
         private const string BundledFontFile = "SairaCondensed-Light.ttf";
 
         // Font order: CODEX_USAGE_WIDGET_FONT_FILE (preview) -> CODEX_USAGE_WIDGET_FONT
-        // (installed family, preview) -> bundled Share Tech Mono -> HUMobydick -> Segoe UI.
+        // (installed family, preview) -> bundled Saira Condensed -> HUMobydick -> Segoe UI.
         private static string ResolveWidgetFontName()
         {
             string wanted = Environment.GetEnvironmentVariable("CODEX_USAGE_WIDGET_FONT");
