@@ -39,8 +39,43 @@ namespace CodexUsageWidget
         // bars keep a fixed length (BarLength).
         private const int CompactWidth = 188;
         private const int CompactHeight = 233;
+        // Simple mode was removed from the settings; the saved flag is ignored.
         private bool simpleMode;
-        private int WidgetHeight { get { return simpleMode ? (provider == UsageProvider.All ? 112 : 60) : CompactHeight; } }
+        private int WidgetHeight { get { return provider == UsageProvider.All ? AllViewHeight() : CompactHeight; } }
+
+        // Appearance options (settings field 23, one 0/1 per flag, all on by default).
+        private bool showCodex = true, showClaude = true;
+        private bool showCodexFive = true, showCodexWeek = true, showClaudeFive = true, showClaudeWeek = true;
+        private bool showTimeLine = true, showWorkLine = true, showTimeLeft = true, showResetTime = true;
+
+        // Usage alerts (settings field 24): up to two thresholds on remaining %. Each
+        // window alerts once per threshold per reset period (keyed by its reset time).
+        private readonly bool[] alertOn = { false, false };
+        private readonly int[] alertPercent = { 30, 10 };
+        private readonly Dictionary<string, long> alertFired = new Dictionary<string, long>();
+
+        private int VisibleRows(bool codexSide)
+        {
+            if (codexSide) return showCodex ? (showCodexFive ? 1 : 0) + (showCodexWeek ? 1 : 0) : 0;
+            return showClaude ? (showClaudeFive ? 1 : 0) + (showClaudeWeek ? 1 : 0) : 0;
+        }
+
+        // ALL view: sections stack from CodexSectionTop; each is a title line plus
+        // one row per visible window, with a 6 px gap and divider between them.
+        private int AllViewHeight()
+        {
+            int y = CodexSectionTop;
+            bool any = false;
+            foreach (bool codexSide in new[] { true, false })
+            {
+                int rows = VisibleRows(codexSide);
+                if (rows == 0) continue;
+                if (any) y += 6;
+                y += 13 + rows * SectionRowPitch;
+                any = true;
+            }
+            return any ? y + 8 : CodexSectionTop;
+        }
         private const float BarLength = 74f;
         // Clock glyph slot height (about 1.5x the clock font size in points).
         private const float ClockSlotHeight = 37f;
@@ -427,10 +462,11 @@ namespace CodexUsageWidget
         private Rectangle claudeSectionRect = Rectangle.Empty;
         private RectangleF claudeTabRect = RectangleF.Empty;
 
-        private static void AddMenuItem(ContextMenuStrip menu, string english, string ko, EventHandler click)
+        private static ToolStripItem AddMenuItem(ContextMenuStrip menu, string english, string ko, EventHandler click)
         {
             ToolStripItem item = menu.Items.Add(T(english, ko), null, click);
             menu.Opening += delegate { item.Text = T(english, ko); };
+            return item;
         }
 
         internal UsageWindow()
@@ -504,8 +540,9 @@ namespace CodexUsageWidget
             ContextMenuStrip menu = new ContextMenuStrip();
             AddMenuItem(menu, "Refresh Now", "지금 새로고침", delegate { RefreshClaude(); RefreshUsage(); StartClaudePoll(true); });
             AddMenuItem(menu, "Show Codex + Claude", "Codex와 Claude 모두 보기", delegate { SelectProvider(UsageProvider.All); });
-            AddMenuItem(menu, "Show Codex", "Codex 보기", delegate { SelectProvider(UsageProvider.Codex); });
-            AddMenuItem(menu, "Show Claude", "Claude 보기", delegate { SelectProvider(UsageProvider.Claude); });
+            ToolStripItem codexMenu = AddMenuItem(menu, "Show Codex", "Codex 보기", delegate { SelectProvider(UsageProvider.Codex); });
+            ToolStripItem claudeMenu = AddMenuItem(menu, "Show Claude", "Claude 보기", delegate { SelectProvider(UsageProvider.Claude); });
+            menu.Opening += delegate { codexMenu.Visible = showCodex; claudeMenu.Visible = showClaude; };
             AddMenuItem(menu, "Configure", "설정", delegate { ShowSettingsForm(); });
             AddMenuItem(menu, "Show/Hide Widget", "위젯 표시/숨기기", delegate { ToggleVisible(); });
             menu.Items.Add(new ToolStripSeparator());
@@ -562,7 +599,7 @@ namespace CodexUsageWidget
             if (next != UsageProvider.Codex) RefreshClaude();
             if (provider == next) return;
             provider = next;
-            if (simpleMode) ResizeWidget(false);
+            ResizeWidget(false);
             HideInfoTip();
             SaveLocation();
             Invalidate();
@@ -627,6 +664,48 @@ namespace CodexUsageWidget
             string text = codexPart + " | " + claudePart + T(" left", " 남음");
             // NotifyIcon.Text throws above 63 characters on .NET Framework.
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+            CheckAlerts();
+        }
+
+        // Windows notification when a visible provider's remaining usage reaches a set
+        // alert %. Once per window and threshold per reset period; when two windows (or
+        // two thresholds) trip together they share one notification.
+        private void CheckAlerts()
+        {
+            if (!alertOn[0] && !alertOn[1]) return;
+            DateTime now = DateTime.Now;
+            List<string> lines = new List<string>();
+            if (showCodex)
+            {
+                CheckAlert(now, "codex5", T("Codex 5H", "Codex 5시간"), fiveHour, lines);
+                CheckAlert(now, "codexwk", T("Codex weekly", "Codex 주간"), weekly, lines);
+            }
+            if (showClaude)
+            {
+                CheckAlert(now, "claude5", T("Claude 5H", "Claude 5시간"), claude.FiveHour, lines);
+                CheckAlert(now, "claudewk", T("Claude weekly", "Claude 주간"), claude.Weekly, lines);
+            }
+            if (lines.Count == 0) return;
+            try { tray.ShowBalloonTip(10000, T("Usage alert", "사용량 알림"), string.Join("\n", lines.ToArray()), ToolTipIcon.Warning); }
+            catch (Exception) { }
+        }
+
+        private void CheckAlert(DateTime now, string key, string name, WindowData data, List<string> lines)
+        {
+            if (!data.IsUsable(now) || data.IsStale(now)) return;
+            int reached = -1;
+            for (int i = 0; i < alertOn.Length; i++)
+            {
+                if (!alertOn[i] || data.RemainingExact > alertPercent[i]) continue;
+                string slot = key + ":" + i.ToString(CultureInfo.InvariantCulture);
+                long fired;
+                if (alertFired.TryGetValue(slot, out fired) && fired == data.ResetsAt) continue;
+                alertFired[slot] = data.ResetsAt;
+                if (reached < 0 || alertPercent[i] < alertPercent[reached]) reached = i;
+            }
+            if (reached < 0) return;
+            lines.Add(string.Format(CultureInfo.InvariantCulture, T("{0}: {1} left (alert at {2}%)", "{0}: {1} 남음 (알림 기준 {2}%)"),
+                name, data.FormatRemaining(now), alertPercent[reached]));
         }
 
         private static string GetRefreshSlot(DateTime time)
@@ -734,19 +813,38 @@ namespace CodexUsageWidget
             {
                 // Both providers at once: one compact section each. Every bar uses
                 // the same colour as its reset marker on the work-day bar.
-                DrawWorkProgressBar(g, progress, todayStart, todayEnd, isWorkDay,
-                    new MarkerSpec(fiveHour, CodexFiveHourColor), new MarkerSpec(weekly, CodexWeeklyColor),
-                    new MarkerSpec(claude.FiveHour, ClaudeFiveHourColor), new MarkerSpec(claude.Weekly, ClaudeWeeklyColor));
+                // Only the rows chosen in Appearance are drawn, and only their reset
+                // markers go on the work-day bar.
+                List<MarkerSpec> markers = new List<MarkerSpec>();
+                List<WindowData> rows = new List<WindowData>();
+                if (showCodex && showCodexFive) { markers.Add(new MarkerSpec(fiveHour, CodexFiveHourColor)); rows.Add(fiveHour); }
+                if (showCodex && showCodexWeek) { markers.Add(new MarkerSpec(weekly, CodexWeeklyColor)); rows.Add(weekly); }
+                if (showClaude && showClaudeFive) { markers.Add(new MarkerSpec(claude.FiveHour, ClaudeFiveHourColor)); rows.Add(claude.FiveHour); }
+                if (showClaude && showClaudeWeek) { markers.Add(new MarkerSpec(claude.Weekly, ClaudeWeeklyColor)); rows.Add(claude.Weekly); }
+                DrawWorkProgressBar(g, progress, todayStart, todayEnd, isWorkDay, markers.ToArray());
                 DrawProviderTabs(g, now);
-                codexSectionRect = new Rectangle(12, CodexSectionTop, cardWidth, SectionHeight);
-                claudeSectionRect = new Rectangle(12, ClaudeSectionTop, cardWidth, SectionHeight);
-                using (Pen divider = new Pen(Neutral(44, 48, 56), 1f))
-                    g.DrawLine(divider, 12, ClaudeSectionTop - 4, CompactWidth - 12, ClaudeSectionTop - 4);
-                rightColumnWidth = MeasureRightColumn(g, now, fiveHour, weekly, claude.FiveHour, claude.Weekly);
-                DrawProviderSection(g, now, codexSectionRect, "CODEX", CodexTabAccent, CodexTabStatus(),
-                    fiveHour, weekly, CodexFiveHourColor, CodexWeeklyColor, fiveHourFlashStartedUtc, weeklyFlashStartedUtc);
-                DrawProviderSection(g, now, claudeSectionRect, "CLAUDE", ClaudeTabAccent, ClaudeTabStatus(now),
-                    claude.FiveHour, claude.Weekly, ClaudeFiveHourColor, ClaudeWeeklyColor, claudeFiveHourFlashStartedUtc, claudeWeeklyFlashStartedUtc);
+                rightColumnWidth = MeasureRightColumn(g, now, rows.ToArray());
+                codexSectionRect = claudeSectionRect = Rectangle.Empty;
+                int sectionTop = CodexSectionTop;
+                int codexRows = VisibleRows(true), claudeRows = VisibleRows(false);
+                if (codexRows > 0)
+                {
+                    codexSectionRect = new Rectangle(12, sectionTop, cardWidth, 13 + codexRows * SectionRowPitch);
+                    DrawProviderSection(g, now, codexSectionRect, "CODEX", CodexTabAccent, CodexTabStatus(),
+                        fiveHour, weekly, CodexFiveHourColor, CodexWeeklyColor, fiveHourFlashStartedUtc, weeklyFlashStartedUtc,
+                        showCodexFive, showCodexWeek);
+                    sectionTop = codexSectionRect.Bottom + 6;
+                }
+                if (claudeRows > 0)
+                {
+                    if (codexRows > 0)
+                        using (Pen divider = new Pen(Neutral(44, 48, 56), 1f))
+                            g.DrawLine(divider, 12, sectionTop - 4, CompactWidth - 12, sectionTop - 4);
+                    claudeSectionRect = new Rectangle(12, sectionTop, cardWidth, 13 + claudeRows * SectionRowPitch);
+                    DrawProviderSection(g, now, claudeSectionRect, "CLAUDE", ClaudeTabAccent, ClaudeTabStatus(now),
+                        claude.FiveHour, claude.Weekly, ClaudeFiveHourColor, ClaudeWeeklyColor, claudeFiveHourFlashStartedUtc, claudeWeeklyFlashStartedUtc,
+                        showClaudeFive, showClaudeWeek);
+                }
                 return;
             }
 
@@ -818,7 +916,8 @@ namespace CodexUsageWidget
         // ALL view table for one provider: title line, then one row per window.
         // Columns: label | remaining % (right-aligned) | bar | time left / reset.
         private void DrawProviderSection(Graphics g, DateTime now, Rectangle rect, string title, Color accent, string info,
-            WindowData five, WindowData week, Color fiveColor, Color weekColor, DateTime fiveFlash, DateTime weekFlash)
+            WindowData five, WindowData week, Color fiveColor, Color weekColor, DateTime fiveFlash, DateTime weekFlash,
+            bool showFive, bool showWeek)
         {
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
@@ -839,8 +938,14 @@ namespace CodexUsageWidget
                 }
             }
 
-            DrawCompactRow(g, now, rect, rect.Y + 13, T("5H", "5시간"), five, fiveColor, fiveFlash, GetFiveHourWorkRatio(now, five));
-            DrawCompactRow(g, now, rect, rect.Y + 13 + SectionRowPitch, T("WK", "주간"), week, weekColor, weekFlash, GetScheduledWorkRatioUntilReset(now, week));
+            int rowY = rect.Y + 13;
+            if (showFive)
+            {
+                DrawCompactRow(g, now, rect, rowY, T("5H", "5시간"), five, fiveColor, fiveFlash, GetFiveHourWorkRatio(now, five));
+                rowY += SectionRowPitch;
+            }
+            if (showWeek)
+                DrawCompactRow(g, now, rect, rowY, T("WK", "주간"), week, weekColor, weekFlash, GetScheduledWorkRatioUntilReset(now, week));
         }
 
         private void DrawCompactRow(Graphics g, DateTime now, Rectangle section, int y, string label, WindowData data,
@@ -867,11 +972,12 @@ namespace CodexUsageWidget
                 float columnRight = section.Right;
                 string top;
                 string bottom;
-                RightColumnTexts(data, now, out top, out bottom);
+                VisibleRightTexts(data, now, out top, out bottom);
                 using (Brush brush = new SolidBrush(muted))
                 {
                     float topWidth = MeasureUnitText(g, top, smallFont, format);
-                    DrawUnitText(g, top, smallFont, brush, columnRight - topWidth, y + 1, format);
+                    // A single line sits in the middle of the row.
+                    if (top.Length > 0) DrawUnitText(g, top, smallFont, brush, columnRight - topWidth, bottom.Length > 0 ? y + 1 : y + 5, format);
                     if (bottom.Length > 0)
                     {
                         float bottomWidth = MeasureUnitText(g, bottom, smallFont, format);
@@ -911,6 +1017,17 @@ namespace CodexUsageWidget
             {
                 Color white = Neutral(240, 240, 240);
                 Color yellow = Color.FromArgb(255, 205, 72);
+                if (!showWorkLine) workPaceFraction = null;
+                if (!showTimeLine)
+                {
+                    // Yellow line only (or nothing): one marker, one caption.
+                    if (!workPaceFraction.HasValue) return;
+                    DrawBarMarker(g, bar, workPaceFraction.Value, yellow);
+                    string onlyText = ((int)Math.Round(workPaceFraction.Value * 100)) + "%";
+                    float onlyW = g.MeasureString(onlyText, microFont, PointF.Empty, format).Width;
+                    DrawMarkerCaption(g, bar, onlyText, MarkerX(bar, workPaceFraction.Value), onlyW, yellow, format);
+                    return;
+                }
                 DrawBarMarker(g, bar, timeFraction, white);
                 if (workPaceFraction.HasValue)
                     DrawBarMarker(g, bar, workPaceFraction.Value, yellow);
@@ -946,6 +1063,17 @@ namespace CodexUsageWidget
             }
         }
 
+        // Right column with the Appearance choices applied: time left (top) and reset
+        // time (bottom) can each be hidden. Status texts stay while either is shown.
+        private void VisibleRightTexts(WindowData data, DateTime now, out string top, out string bottom)
+        {
+            RightColumnTexts(data, now, out top, out bottom);
+            if (!showTimeLeft && !showResetTime) { top = bottom = ""; return; }
+            if (!data.IsUsable(now)) return;
+            if (!showTimeLeft) { top = bottom; bottom = ""; }
+            else if (!showResetTime) bottom = "";
+        }
+
         private static void RightColumnTexts(WindowData data, DateTime now, out string top, out string bottom)
         {
             if (data.IsUsable(now)) { top = FormatCompactLeft(data.ResetsAt, now); bottom = FormatCompactReset(data.ResetsAt, now); }
@@ -958,6 +1086,7 @@ namespace CodexUsageWidget
         private float MeasureRightColumn(Graphics g, DateTime now, params WindowData[] rows)
         {
             float widest = 0f;
+            if (rows.Length == 0) return 0f;
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
@@ -965,7 +1094,7 @@ namespace CodexUsageWidget
                 {
                     string top;
                     string bottom;
-                    RightColumnTexts(data, now, out top, out bottom);
+                    VisibleRightTexts(data, now, out top, out bottom);
                     widest = Math.Max(widest, MeasureUnitText(g, top, smallFont, format));
                     if (bottom.Length > 0)
                         widest = Math.Max(widest, MeasureUnitText(g, bottom, smallFont, format));
@@ -1022,12 +1151,23 @@ namespace CodexUsageWidget
                 float x = 12f;
                 float y = TabRowTop;
                 allTabRect = DrawTab(g, T("ALL", "전체"), x, y, provider == UsageProvider.All, Neutral(200, 204, 212), format);
-                codexTabRect = DrawTab(g, "CODEX", allTabRect.Right + 6f, y, provider == UsageProvider.Codex, CodexTabAccent, format);
-                claudeTabRect = DrawTab(g, "CLAUDE", codexTabRect.Right + 6f, y, provider == UsageProvider.Claude, ClaudeTabAccent, format);
+                // A provider hidden in Appearance loses its tab too.
+                float tabsRight = allTabRect.Right;
+                codexTabRect = claudeTabRect = RectangleF.Empty;
+                if (showCodex)
+                {
+                    codexTabRect = DrawTab(g, "CODEX", tabsRight + 6f, y, provider == UsageProvider.Codex, CodexTabAccent, format);
+                    tabsRight = codexTabRect.Right;
+                }
+                if (showClaude)
+                {
+                    claudeTabRect = DrawTab(g, "CLAUDE", tabsRight + 6f, y, provider == UsageProvider.Claude, ClaudeTabAccent, format);
+                    tabsRight = claudeTabRect.Right;
+                }
 
                 string info = provider == UsageProvider.Claude ? ClaudeTabStatus(now)
                     : provider == UsageProvider.Codex ? CodexTabStatus() : "";
-                float available = CompactWidth - 12 - claudeTabRect.Right - 2;
+                float available = CompactWidth - 12 - tabsRight - 2;
                 // Shorten progressively so the status never runs into the tabs.
                 while (info.Length > 0 && g.MeasureString(info, smallFont, PointF.Empty, format).Width > available)
                     info = ShortenStatus(info);
@@ -1652,16 +1792,18 @@ namespace CodexUsageWidget
 
             string reset = data.ResetsAt > 0 ? FormatReset(data.ResetsAt) : "\u2014";
             float resetWidth = MeasureUnitText(g, reset, smallFont, null);
-            using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
-                DrawUnitText(g, reset, smallFont, muted, rect.Right - resetWidth - 8, rect.Y + 6, null);
+            if (showResetTime)
+                using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
+                    DrawUnitText(g, reset, smallFont, muted, rect.Right - resetWidth - 8, rect.Y + 6, null);
 
             string left;
             if (usable) left = FormatTimeLeft(data.ResetsAt);
             else if (data.IsAwaitingAfterReset(now)) left = T("reset \u00B7 awaiting data", "초기화 후 갱신 대기 중");
             else left = T("no data yet", "정보 없음");
             SizeF leftSize = g.MeasureString(left, smallFont);
-            using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
-                g.DrawString(left, smallFont, muted, rect.Right - leftSize.Width - 8, rect.Y + 23);
+            if (showTimeLeft || !usable)
+                using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
+                    g.DrawString(left, smallFont, muted, rect.Right - leftSize.Width - 8, rect.Y + 23);
 
             Rectangle bar = new Rectangle(rect.X + 8, rect.Bottom - 16, rect.Width - 16, 4);
             using (GraphicsPath path = RoundedRect(bar, 2))
@@ -2252,19 +2394,76 @@ namespace CodexUsageWidget
                 tabs.TabPages.Add(colors);
                 TabPage salary = new TabPage(T("Salary", "급여")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(salary);
+                TabPage alert = new TabPage(T("Alert", "알림")) { UseVisualStyleBackColor = true };
+                tabs.TabPages.Add(alert);
                 TabPage language = new TabPage(T("Appearance", "화면 설정")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(language);
+
+                // Alert: up to two thresholds on remaining usage.
+                Label alertIntro = Caption(alert, T("Show a Windows notification when the remaining usage of Codex or Claude (5H or weekly) falls to the set % or below.",
+                    "Codex·Claude의 5시간·주간 남은 사용량이 설정한 % 이하로 떨어지면 Windows 알림을 띄웁니다."), 14, 14);
+                alertIntro.MaximumSize = new Size(290, 0);
+                CheckBox[] alertBoxes = new CheckBox[2];
+                NumericUpDown[] alertValues = new NumericUpDown[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    int y = 72 + 36 * i;
+                    alertBoxes[i] = new CheckBox { Text = T("Alert ", "알림 ") + (i + 1).ToString(CultureInfo.InvariantCulture),
+                        Location = new Point(16, y + 2), AutoSize = true, Checked = alertOn[i] };
+                    alert.Controls.Add(alertBoxes[i]);
+                    alertValues[i] = Number(alert, 120, y, 60, 1, 99, alertPercent[i], 0);
+                    alertValues[i].AccessibleName = alertBoxes[i].Text + " %";
+                    Caption(alert, T("% left or less", "% 이하로 남으면"), 186, y + 3);
+                    int index = i;
+                    alertValues[i].Enabled = alertBoxes[i].Checked;
+                    alertBoxes[i].CheckedChanged += delegate { alertValues[index].Enabled = alertBoxes[index].Checked; };
+                }
+                Label alertNote = Caption(alert, T("Each window alerts once per threshold until it resets. Hidden providers do not alert.",
+                    "같은 기준으로는 초기화될 때까지 한 번만 알립니다. 숨긴 AI는 알리지 않습니다."), 14, 150);
+                alertNote.MaximumSize = new Size(290, 0);
+                Button alertTest = new Button { Text = T("Test notification", "알림 미리 보기"), Location = new Point(16, 200), Size = new Size(150, 28) };
+                alertTest.Click += delegate {
+                    try { tray.ShowBalloonTip(5000, T("Usage alert", "사용량 알림"),
+                        T("Codex 5H: 30% left (alert at 30%)", "Codex 5시간: 30% 남음 (알림 기준 30%)"), ToolTipIcon.Warning); }
+                    catch (Exception) { }
+                };
+                alert.Controls.Add(alertTest);
+
+                // Appearance: what the ALL view shows, then the display language at the bottom.
+                Caption(language, T("Show", "표시할 AI와 줄"), 14, 12);
+                CheckBox codexShow = new CheckBox { Text = "Codex", Location = new Point(16, 34), AutoSize = true, Checked = showCodex };
+                CheckBox codexFiveShow = new CheckBox { Text = T("5H", "5시간"), Location = new Point(120, 34), AutoSize = true, Checked = showCodexFive };
+                CheckBox codexWeekShow = new CheckBox { Text = T("Weekly", "주간"), Location = new Point(200, 34), AutoSize = true, Checked = showCodexWeek };
+                CheckBox claudeShow = new CheckBox { Text = "Claude", Location = new Point(16, 58), AutoSize = true, Checked = showClaude };
+                CheckBox claudeFiveShow = new CheckBox { Text = T("5H", "5시간"), Location = new Point(120, 58), AutoSize = true, Checked = showClaudeFive };
+                CheckBox claudeWeekShow = new CheckBox { Text = T("Weekly", "주간"), Location = new Point(200, 58), AutoSize = true, Checked = showClaudeWeek };
+                Caption(language, T("Bar lines", "막대 선"), 14, 90);
+                CheckBox timeLineShow = new CheckBox { Text = T("White line (time to reset)", "흰 선 (초기화까지 남은 시간)"), Location = new Point(16, 110), AutoSize = true, Checked = showTimeLine };
+                CheckBox workLineShow = new CheckBox { Text = T("Yellow line (work time left)", "노란 선 (남은 근무시간)"), Location = new Point(16, 132), AutoSize = true, Checked = showWorkLine };
+                Caption(language, T("Right column", "오른쪽 정보"), 14, 162);
+                CheckBox timeLeftShow = new CheckBox { Text = T("Time left", "남은 시간"), Location = new Point(16, 182), AutoSize = true, Checked = showTimeLeft };
+                CheckBox resetShow = new CheckBox { Text = T("Reset time", "초기화 시각"), Location = new Point(150, 182), AutoSize = true, Checked = showResetTime };
+                language.Controls.AddRange(new Control[] { codexShow, codexFiveShow, codexWeekShow, claudeShow, claudeFiveShow, claudeWeekShow,
+                    timeLineShow, workLineShow, timeLeftShow, resetShow });
+                EventHandler providerRows = delegate {
+                    codexFiveShow.Enabled = codexWeekShow.Enabled = codexShow.Checked;
+                    claudeFiveShow.Enabled = claudeWeekShow.Enabled = claudeShow.Checked;
+                };
+                codexShow.CheckedChanged += providerRows;
+                claudeShow.CheckedChanged += providerRows;
+                providerRows(null, EventArgs.Empty);
+
                 string languageLabel = T("Display language", "표시 언어");
-                Caption(language, languageLabel, 16, 20);
+                Caption(language, languageLabel, 14, 216);
                 ComboBox languages = new ComboBox {
-                    AccessibleName = languageLabel, Location = new Point(18, 45), Width = 280,
+                    AccessibleName = languageLabel, Location = new Point(16, 236), Width = 284,
                     DropDownStyle = ComboBoxStyle.DropDownList
                 };
                 languages.Items.AddRange(new string[] { "English", "한국어" });
                 languages.SelectedIndex = korean ? 1 : 0;
                 language.Controls.Add(languages);
-                Label languageHint = Caption(language, "", 16, 84);
-                languageHint.MaximumSize = new Size(286, 0);
+                Label languageHint = Caption(language, "", 14, 266);
+                languageHint.MaximumSize = new Size(290, 0);
                 EventHandler previewLanguage = delegate {
                     languageHint.Text = languages.SelectedIndex == 1
                         ? "저장하면 위젯과 설정이 한국어로 표시됩니다."
@@ -2375,9 +2574,6 @@ namespace CodexUsageWidget
                 updatePay(null,EventArgs.Empty);
 
                 f.Controls.Add(tabs);
-                CheckBox simpleOption = new CheckBox { Text=T("Simple Mode", "간단 표시"),
-                    Location=new Point(14, 360), AutoSize=true, Checked=simpleMode };
-                f.Controls.Add(simpleOption);
                 time.Controls.Add(new Label { Text = T("Work Day", "근무 요일"), Location = new Point(14, 12), AutoSize = true });
                 time.Controls.Add(new Label { Text = T("Start", "출근"), Location = new Point(126, 12), AutoSize = true });
                 time.Controls.Add(new Label { Text = T("End", "퇴근"), Location = new Point(218, 12), AutoSize = true });
@@ -2508,14 +2704,24 @@ namespace CodexUsageWidget
                         Text = T("Codex Usage", "Codex 사용량");
                         UpdateTrayText();
                     }
-                    if (simpleMode != simpleOption.Checked)
+                    for (int i = 0; i < 2; i++)
                     {
-                        simpleMode = simpleOption.Checked;
-                        allTabRect = codexTabRect = claudeTabRect = RectangleF.Empty;
-                        codexSectionRect = claudeSectionRect = Rectangle.Empty;
-                        HideInfoTip();
-                        ResizeWidget(false);
+                        alertOn[i] = alertBoxes[i].Checked;
+                        alertPercent[i] = (int)alertValues[i].Value;
                     }
+                    alertFired.Clear();   // new thresholds are checked afresh
+                    showCodex = codexShow.Checked; showClaude = claudeShow.Checked;
+                    showCodexFive = codexFiveShow.Checked; showCodexWeek = codexWeekShow.Checked;
+                    showClaudeFive = claudeFiveShow.Checked; showClaudeWeek = claudeWeekShow.Checked;
+                    showTimeLine = timeLineShow.Checked; showWorkLine = workLineShow.Checked;
+                    showTimeLeft = timeLeftShow.Checked; showResetTime = resetShow.Checked;
+                    // The tab of a hidden provider disappears; leave its view for ALL.
+                    if ((provider == UsageProvider.Codex && !showCodex) || (provider == UsageProvider.Claude && !showClaude))
+                        provider = UsageProvider.All;
+                    codexSectionRect = claudeSectionRect = Rectangle.Empty;
+                    HideInfoTip();
+                    ResizeWidget(false);
+                    CheckAlerts();
                     SetTypeface((string)picker.SelectedItem);
                     ApplyColors(bg.BackColor, codex.BackColor, claudeColor.BackColor);
                     if (!SaveLocation())
@@ -2591,7 +2797,28 @@ namespace CodexUsageWidget
                 }
                 LoadSchedule(values);
                 korean = values.Length > 20 && values[20].Trim() == "ko";
-                simpleMode = values.Length > 21 && values[21].Trim() == "1";
+                simpleMode = false;   // simple mode was removed
+                if (values.Length > 23)
+                {
+                    string flags = values[23].Trim();
+                    Func<int, bool> on = i => i >= flags.Length || flags[i] != '0';
+                    showCodex = on(0); showClaude = on(1);
+                    showCodexFive = on(2); showCodexWeek = on(3); showClaudeFive = on(4); showClaudeWeek = on(5);
+                    showTimeLine = on(6); showWorkLine = on(7); showTimeLeft = on(8); showResetTime = on(9);
+                }
+                if ((provider == UsageProvider.Codex && !showCodex) || (provider == UsageProvider.Claude && !showClaude))
+                    provider = UsageProvider.All;
+                if (values.Length > 24)
+                {
+                    string[] a = values[24].Split('|');
+                    for (int i = 0; i < 2 && 2 * i + 1 < a.Length; i++)
+                    {
+                        int pct;
+                        alertOn[i] = a[2 * i] == "1";
+                        if (int.TryParse(a[2 * i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out pct) && pct >= 1 && pct <= 99)
+                            alertPercent[i] = pct;
+                    }
+                }
                 if (values.Length > 19 && values[19].Length > 0) LoadSalary(values[19]);
                 string savedFace = values.Length > 18 && values[18].Trim().Length > 0
                     ? Uri.UnescapeDataString(values[18].Trim()) : LegacyTypeface;
@@ -2631,6 +2858,13 @@ namespace CodexUsageWidget
                 // Keep the salary slot even when empty so legacy field indices stay stable.
                 data += "," + protectedSalary + "," + (korean ? "ko" : "en") + "," + (simpleMode ? "1" : "0");
                 data += "," + (fontDefaultApplied || pretendardLoaded ? FontDefaultMarker : "");
+                bool[] flagValues = { showCodex, showClaude, showCodexFive, showCodexWeek, showClaudeFive, showClaudeWeek,
+                    showTimeLine, showWorkLine, showTimeLeft, showResetTime };
+                StringBuilder flagText = new StringBuilder();
+                foreach (bool flag in flagValues) flagText.Append(flag ? '1' : '0');
+                data += "," + flagText.ToString();
+                data += "," + string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}",
+                    alertOn[0] ? "1" : "0", alertPercent[0], alertOn[1] ? "1" : "0", alertPercent[1]);
                 // A failed write (e.g. a full drive) must not truncate the previous settings.
                 string path = SettingsPath();
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
