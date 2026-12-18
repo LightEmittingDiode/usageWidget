@@ -19,7 +19,7 @@ Codex(ChatGPT)와 Claude의 5시간·주간 남은 사용량과 초기화 시각
 
 ## 실행
 
-먼저 [Windows 위젯 다운로드](downloads/usageWidget-windows.zip)를 받고 압축을 푼 뒤 `CodexUsageWidget.exe`를 더블클릭하세요. 소스에서 빌드하려면 `Build.ps1`을 실행하세요. 우측 상단 `×`는 창만 숨기며, 다시 열거나 완전히 종료하려면 시스템 트레이의 아이콘을 사용하세요.
+먼저 [Windows 위젯 다운로드](downloads/usageWidget-windows.zip)를 받고 압축을 푼 뒤 `CodexUsageWidget.exe`를 더블클릭하세요. 소스에서 빌드하려면 `Build.ps1`을 실행하세요. 우측 상단 `×`는 창만 숨기며, 다시 열거나 완전히 종료하려면 시스템 트레이의 아이콘을 사용하세요. 앱 아이콘은 `app.ico`(어두운 바탕에 Codex·Claude 사용량 막대와 노란·흰 선)이며, `Build.ps1`이 실행 파일에 넣고 위젯은 트레이·설정 창에 표시합니다.
 
 - 매분 `00초`·`20초`·`40초`에 자동 갱신(Codex 조회 + Claude 파일 다시 읽기)
 - `↻` 클릭 시 즉시 갱신(Claude도 바로 조회)

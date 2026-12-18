@@ -462,6 +462,21 @@ namespace CodexUsageWidget
         private Rectangle claudeSectionRect = Rectangle.Empty;
         private RectangleF claudeTabRect = RectangleF.Empty;
 
+        // App icon: app.ico beside the exe (each size drawn for that size), else the icon
+        // Build.ps1 embedded in the exe, else the Windows default.
+        private static Icon LoadAppIcon(Size size)
+        {
+            try
+            {
+                string file = Path.Combine(Application.StartupPath, "app.ico");
+                if (File.Exists(file)) return new Icon(file, size);
+                Icon embedded = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (embedded != null) return embedded;
+            }
+            catch (Exception) { }
+            return SystemIcons.Application;
+        }
+
         private static ToolStripItem AddMenuItem(ContextMenuStrip menu, string english, string ko, EventHandler click)
         {
             ToolStripItem item = menu.Items.Add(T(english, ko), null, click);
@@ -547,7 +562,8 @@ namespace CodexUsageWidget
             AddMenuItem(menu, "Show/Hide Widget", "위젯 표시/숨기기", delegate { ToggleVisible(); });
             menu.Items.Add(new ToolStripSeparator());
             AddMenuItem(menu, "Exit", "종료", delegate { Close(); });
-            tray.Icon = SystemIcons.Application;
+            tray.Icon = LoadAppIcon(SystemInformation.SmallIconSize);
+            Icon = LoadAppIcon(SystemInformation.IconSize);
             tray.Text = Text;
             tray.ContextMenuStrip = menu;
             ContextMenuStrip = menu;
@@ -2380,6 +2396,7 @@ namespace CodexUsageWidget
             using (Form f = new Form())
             {
                 f.Text = T("Configure", "설정");
+                f.Icon = Icon;
                 f.Font = SystemFonts.MessageBoxFont;
                 f.AutoScaleMode = AutoScaleMode.Dpi;
                 f.AutoScaleDimensions = new SizeF(96, 96);
