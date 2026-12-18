@@ -1001,7 +1001,9 @@ namespace CodexUsageWidget
             if (unixSeconds <= 0) return "\u2014";
             DateTime local = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
             if (local.Date == now.Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
-            if ((local.Date - now.Date).TotalDays < 7) return local.ToString("ddd HH:mm", korean ? KoreanCulture : CultureInfo.InvariantCulture);
+            // Weekly resets are at most 7 days away, so a weekday and time is always clear
+            // (7 days ahead means the same weekday next week). Dates only beyond that.
+            if ((local.Date - now.Date).TotalDays <= 7) return local.ToString("ddd HH:mm", korean ? KoreanCulture : CultureInfo.InvariantCulture);
             return local.ToString(T("MMM dd", "M월 d일"), CultureInfo.InvariantCulture);
         }
 
