@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -331,6 +332,59 @@ namespace CodexUsageWidget
         // Starts at 1.5x; double-click cycles 1.5x -> 2x -> 1x -> 1.5x.
         private const float DefaultScale = 1.5f;
         private float uiScale = DefaultScale;
+        // Monitor DPI / 96. The process is DPI aware, so Windows no longer stretches
+        // a 96-DPI bitmap of the widget (which made text look low-resolution); the
+        // widget draws at the monitor's real pixel density instead.
+        private float dpiScale = SystemDpiScale();
+        private float RenderScale { get { return uiScale * dpiScale; } }
+
+        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+        private const int WM_DPICHANGED = 0x02E0;
+
+        internal static void EnableDpiAwareness()
+        {
+            // Per-monitor v2 (Windows 10 1703+), else system DPI aware (Vista+).
+            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+            try { SetProcessDPIAware(); } catch { }
+        }
+
+        private static float SystemDpiScale()
+        {
+            try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f); }
+            catch { return 1f; }
+        }
+
+        private float WindowDpiScale()
+        {
+            try { uint dpi = GetDpiForWindow(Handle); if (dpi > 0) return Math.Max(1f, dpi / 96f); }
+            catch (EntryPointNotFoundException) { }
+            return dpiScale;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            float scale = WindowDpiScale();
+            if (Math.Abs(scale - dpiScale) > 0.01f) { dpiScale = scale; ResizeWidget(false); }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_DPICHANGED)
+            {
+                int dpi = (int)((long)m.WParam & 0xFFFF);
+                if (dpi > 0) dpiScale = Math.Max(1f, dpi / 96f);
+                base.WndProc(ref m);
+                ResizeWidget(false);
+                Invalidate();
+                return;
+            }
+            base.WndProc(ref m);
+        }
         private string lastRefreshSlot = "";
         private string status = "Loading usage...";
         private bool hasUsageSnapshot;
@@ -348,9 +402,10 @@ namespace CodexUsageWidget
         private const double UsageFlashMilliseconds = 15000.0;
         private const double ClockFlipMilliseconds = 450.0;
         
-        private TimeSpan workStartTime = new TimeSpan(8, 30, 0);
+        // New installs: 09:00-18:00 every work day, lunch 12:00-13:00.
+        private TimeSpan workStartTime = new TimeSpan(9, 0, 0);
         private double workHours = 9.0;
-        private TimeSpan lunchStartTime = new TimeSpan(11, 45, 0);
+        private TimeSpan lunchStartTime = new TimeSpan(12, 0, 0);
         private TimeSpan lunchEndTime = new TimeSpan(13, 0, 0);
         private readonly bool[] workDays = CreateDefaultWorkDays();
         private readonly TimeSpan[] starts = new TimeSpan[7], ends = new TimeSpan[7];
@@ -381,8 +436,8 @@ namespace CodexUsageWidget
         internal UsageWindow()
         {
             ClientSize = new Size(
-                (int)Math.Round(CompactWidth * uiScale),
-                (int)Math.Round(CompactHeight * uiScale));
+                (int)Math.Round(CompactWidth * RenderScale),
+                (int)Math.Round(CompactHeight * RenderScale));
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             BackColor = widgetBackground;
@@ -394,7 +449,7 @@ namespace CodexUsageWidget
             Font = WidgetFont(9f, FontStyle.Regular);
             LoadSchedule(new string[0]);
             Point savedLocation = LoadLocation();
-            ClientSize = new Size((int)Math.Round(CompactWidth * uiScale), (int)Math.Round(WidgetHeight * uiScale));
+            ClientSize = new Size((int)Math.Round(CompactWidth * RenderScale), (int)Math.Round(WidgetHeight * RenderScale));
             Location = savedLocation;
             Text = T("Codex Usage", "Codex 사용량");
             RefreshLedger(DateTime.Now);
@@ -431,7 +486,7 @@ namespace CodexUsageWidget
                 // so old clock glyphs are not left behind in enlarged mode.
                 // The header ends above the provider tab row, which is only
                 // repainted together with the cards.
-                int headerHeight = (int)Math.Ceiling(TabRowTop * uiScale);
+                int headerHeight = (int)Math.Ceiling(TabRowTop * RenderScale);
                 Invalidate(new Rectangle(0, 0, Width, headerHeight));
                 if (AnyVisibleFlashActive())
                     Invalidate();
@@ -588,7 +643,7 @@ namespace CodexUsageWidget
 
         private void ApplyRoundedRegion()
         {
-            using (GraphicsPath path = RoundedRect(new Rectangle(0, 0, Width, Height), 12))
+            using (GraphicsPath path = RoundedRect(new Rectangle(0, 0, Width, Height), (int)Math.Round(12 * dpiScale)))
                 Region = new Region(path);
         }
 
@@ -639,7 +694,7 @@ namespace CodexUsageWidget
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = MainTextHint;
-            g.ScaleTransform(uiScale, uiScale);
+            g.ScaleTransform(RenderScale, RenderScale);
 
             DateTime now = DateTime.Now;
             if (simpleMode) { DrawSimpleWidget(g, now); return; }
@@ -815,12 +870,12 @@ namespace CodexUsageWidget
                 RightColumnTexts(data, now, out top, out bottom);
                 using (Brush brush = new SolidBrush(muted))
                 {
-                    SizeF topSize = g.MeasureString(top, smallFont, PointF.Empty, format);
-                    g.DrawString(top, smallFont, brush, columnRight - topSize.Width, y + 1, format);
+                    float topWidth = MeasureUnitText(g, top, smallFont, format);
+                    DrawUnitText(g, top, smallFont, brush, columnRight - topWidth, y + 1, format);
                     if (bottom.Length > 0)
                     {
-                        SizeF bottomSize = g.MeasureString(bottom, smallFont, PointF.Empty, format);
-                        g.DrawString(bottom, smallFont, brush, columnRight - bottomSize.Width, y + 10, format);
+                        float bottomWidth = MeasureUnitText(g, bottom, smallFont, format);
+                        DrawUnitText(g, bottom, smallFont, brush, columnRight - bottomWidth, y + 10, format);
                     }
                 }
 
@@ -911,9 +966,9 @@ namespace CodexUsageWidget
                     string top;
                     string bottom;
                     RightColumnTexts(data, now, out top, out bottom);
-                    widest = Math.Max(widest, g.MeasureString(top, smallFont, PointF.Empty, format).Width);
+                    widest = Math.Max(widest, MeasureUnitText(g, top, smallFont, format));
                     if (bottom.Length > 0)
-                        widest = Math.Max(widest, g.MeasureString(bottom, smallFont, PointF.Empty, format).Width);
+                        widest = Math.Max(widest, MeasureUnitText(g, bottom, smallFont, format));
                 }
             }
             return (float)Math.Ceiling(widest);
@@ -1190,8 +1245,7 @@ namespace CodexUsageWidget
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 if (salaryProfile.Enabled) { DrawPayStatus(g,now,progressText,leaveText,brush,format); return; }
                 string date = now.ToString(T("MMM dd", "M월 d일"), CultureInfo.InvariantCulture);
-                g.DrawString(date, statusFont, brush, startX, y, format);
-                float x = startX + g.MeasureString(date, statusFont, PointF.Empty, format).Width;
+                float x = startX + DrawUnitText(g, date, statusFont, brush, startX, y, format);
                 g.DrawString(separator, statusFont, brush, x, y, format);
                 x += g.MeasureString(separator, statusFont, PointF.Empty, format).Width;
                 x += DrawAnimatedText(g, previousProgressText, progressText, progressFlipStartedUtc, statusFont, muted, x, y);
@@ -1206,6 +1260,87 @@ namespace CodexUsageWidget
             }
         }
 
+        // Korean screen: unit words right after a digit (12월 18일, 6시간 21분) are drawn at
+        // 70% size on the same baseline. Row labels (5시간, 주간) are not drawn through here.
+        private const float KoreanUnitRatio = 0.7f;
+        private static readonly string[] KoreanUnits = { "시간", "년", "월", "일", "분", "초" };
+        private static readonly Hashtable unitFontCache = new Hashtable();
+
+        private static bool[] UnitMask(string text)
+        {
+            bool[] mask = new bool[text.Length];
+            if (!korean) return mask;
+            for (int i = 1; i < text.Length; i++)
+            {
+                if (!char.IsDigit(text[i - 1])) continue;
+                foreach (string unit in KoreanUnits)
+                    if (string.CompareOrdinal(text, i, unit, 0, unit.Length) == 0)
+                    {
+                        for (int k = 0; k < unit.Length; k++) mask[i + k] = true;
+                        break;
+                    }
+            }
+            return mask;
+        }
+
+        private static Font UnitFont(Font font)
+        {
+            string key = font.Name + ":" + font.SizeInPoints.ToString(CultureInfo.InvariantCulture) + ":" + (int)font.Style;
+            Font unit = (Font)unitFontCache[key];
+            if (unit == null)
+            {
+                unit = new Font(font.FontFamily, font.SizeInPoints * KoreanUnitRatio, font.Style, GraphicsUnit.Point);
+                unitFontCache[key] = unit;
+            }
+            return unit;
+        }
+
+        private static float Ascent(Graphics g, Font font)
+        {
+            FontFamily family = font.FontFamily;
+            return font.GetHeight(g) * family.GetCellAscent(font.Style) / family.GetLineSpacing(font.Style);
+        }
+
+        // Draws (or with brush null only measures) text with small Korean units. Text with
+        // no unit goes through one plain DrawString/MeasureString, as before.
+        private static float DrawUnitText(Graphics g, string text, Font font, Brush brush, float x, float y, StringFormat format)
+        {
+            bool[] mask = UnitMask(text);
+            if (Array.IndexOf(mask, true) < 0)
+            {
+                SizeF size = format == null ? g.MeasureString(text, font) : g.MeasureString(text, font, PointF.Empty, format);
+                if (brush != null)
+                {
+                    if (format == null) g.DrawString(text, font, brush, x, y);
+                    else g.DrawString(text, font, brush, x, y, format);
+                }
+                return size.Width;
+            }
+            using (StringFormat typographic = (StringFormat)StringFormat.GenericTypographic.Clone())
+            {
+                typographic.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                Font unit = UnitFont(font);
+                float dy = Ascent(g, font) - Ascent(g, unit);
+                float cursor = x;
+                for (int i = 0; i < text.Length; )
+                {
+                    int j = i;
+                    while (j < text.Length && mask[j] == mask[i]) j++;
+                    string run = text.Substring(i, j - i);
+                    Font runFont = mask[i] ? unit : font;
+                    if (brush != null) g.DrawString(run, runFont, brush, cursor, mask[i] ? y + dy : y, typographic);
+                    cursor += g.MeasureString(run, runFont, PointF.Empty, typographic).Width;
+                    i = j;
+                }
+                return cursor - x;
+            }
+        }
+
+        private static float MeasureUnitText(Graphics g, string text, Font font, StringFormat format)
+        {
+            return DrawUnitText(g, text, font, null, 0, 0, format);
+        }
+
         private static float DrawAnimatedText(Graphics g, string previous, string current, DateTime startedUtc, Font font, Color color, float x, float y)
         {
             using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
@@ -1217,15 +1352,20 @@ namespace CodexUsageWidget
                     : (float)Math.Max(0.0, Math.Min(1.0, (DateTime.UtcNow - startedUtc).TotalMilliseconds / ClockFlipMilliseconds));
                 int previousOffset = current.Length - previous.Length;
                 float cursor = x;
+                bool[] unitMask = UnitMask(current);
+                Font unitFont = Array.IndexOf(unitMask, true) >= 0 ? UnitFont(font) : null;
+                float unitDy = unitFont == null ? 0f : Ascent(g, font) - Ascent(g, unitFont);
 
                 for (int i = 0; i < current.Length; i++)
                 {
                     char currentCharacter = current[i];
+                    Font charFont = unitMask[i] ? unitFont : font;
+                    float charY = unitMask[i] ? y + unitDy : y;
                     int previousIndex = i - previousOffset;
                     char previousCharacter = previousIndex >= 0 && previousIndex < previous.Length
                         ? previous[previousIndex]
                         : currentCharacter;
-                    float slotWidth = g.MeasureString(currentCharacter.ToString(), font, PointF.Empty, format).Width + 0.25f;
+                    float slotWidth = g.MeasureString(currentCharacter.ToString(), charFont, PointF.Empty, format).Width + 0.25f;
                     bool changingDigit = char.IsDigit(currentCharacter)
                         && char.IsDigit(previousCharacter)
                         && currentCharacter != previousCharacter
@@ -1246,7 +1386,7 @@ namespace CodexUsageWidget
                     else
                     {
                         using (Brush brush = new SolidBrush(color))
-                            g.DrawString(currentCharacter.ToString(), font, brush, cursor, y, format);
+                            g.DrawString(currentCharacter.ToString(), charFont, brush, cursor, charY, format);
                     }
                     cursor += slotWidth;
                 }
@@ -1511,9 +1651,9 @@ namespace CodexUsageWidget
                 g.DrawString(data.FormatRemaining(now), valueFont, value, rect.X + 7, rect.Y + 20);
 
             string reset = data.ResetsAt > 0 ? FormatReset(data.ResetsAt) : "\u2014";
-            SizeF resetSize = g.MeasureString(reset, smallFont);
+            float resetWidth = MeasureUnitText(g, reset, smallFont, null);
             using (Brush muted = new SolidBrush(Neutral(125, 131, 141)))
-                g.DrawString(reset, smallFont, muted, rect.Right - resetSize.Width - 8, rect.Y + 6);
+                DrawUnitText(g, reset, smallFont, muted, rect.Right - resetWidth - 8, rect.Y + 6, null);
 
             string left;
             if (usable) left = FormatTimeLeft(data.ResetsAt);
@@ -1592,7 +1732,7 @@ namespace CodexUsageWidget
                 }
                 p.RestoreRate();
                 if (p.TaxRate < 0m || p.TaxRate > 100m) return;
-                if (p.Since<0 || p.Since>2 || p.Period<0 || p.Period>3 || p.Amount<0 || p.Amount>MaxAmount) return;
+                if (p.Since<0 || p.Since>3 || p.Period<0 || p.Period>3 || p.Amount<0 || p.Amount>MaxAmount) return;
                 salaryProfile=p;
             }
             catch (Exception) { salaryError=true; }
@@ -1610,6 +1750,7 @@ namespace CodexUsageWidget
         {
             if (p.Since==0) return new DateTime(now.Year,1,1);
             if (p.Since==2) return new DateTime(p.Custom);
+            if (p.Since==3) return new DateTime(now.Year,now.Month,1);
             int d=(int)now.DayOfWeek;
             return workDays[d] ? now.Date+starts[d] : now.Date.AddDays(1);
         }
@@ -1687,7 +1828,9 @@ namespace CodexUsageWidget
         private static float AnimatedWidth(Graphics g,string text,StringFormat fmt)
         {
             float w=0;
-            foreach(char ch in text) w+=g.MeasureString(ch.ToString(),statusFont,PointF.Empty,fmt).Width+0.25f;
+            bool[] mask=UnitMask(text);
+            for(int i=0;i<text.Length;i++)
+                w+=g.MeasureString(text[i].ToString(),mask[i]?UnitFont(statusFont):statusFont,PointF.Empty,fmt).Width+0.25f;
             return w;
         }
 
@@ -1696,7 +1839,7 @@ namespace CodexUsageWidget
             string date=now.ToString(T("MMM dd", "M월 d일"),CultureInfo.InvariantCulture)+" · ";
             string remaining=leaveText.Length==0 ? "" : " · "+leaveText;
             string number=SalaryText(now);
-            float dateWidth=g.MeasureString(date,statusFont,PointF.Empty,fmt).Width;
+            float dateWidth=MeasureUnitText(g,date,statusFont,fmt);
             float textWidth=dateWidth+AnimatedWidth(g,progressText,fmt)+AnimatedWidth(g,remaining,fmt);
             float wonWidth=g.MeasureString("\u20A9",wonFont,PointF.Empty,fmt).Width+1;
             float amountWidth=wonWidth+g.MeasureString(number,statusFont,PointF.Empty,fmt).Width;
@@ -1706,7 +1849,7 @@ namespace CodexUsageWidget
             g.TranslateTransform(12,StatusLineTop);
             g.ScaleTransform(scale,1);
             Color color=Neutral(155,161,172);
-            g.DrawString(date,statusFont,muted,0,0,fmt);
+            DrawUnitText(g,date,statusFont,muted,0,0,fmt);
             float x=dateWidth+DrawAnimatedText(g,previousProgressText,progressText,progressFlipStartedUtc,statusFont,color,dateWidth,0);
             if(remaining.Length>0)
                 DrawAnimatedText(g," · "+previousLeaveText,remaining,leaveFlipStartedUtc,statusFont,color,x,0);
@@ -1890,10 +2033,9 @@ namespace CodexUsageWidget
 
         private static bool[] CreateDefaultWorkDays()
         {
+            // New installs: Monday to Friday.
             bool[] days = new bool[7];
-            days[(int)DayOfWeek.Tuesday] = true;
-            days[(int)DayOfWeek.Thursday] = true;
-            days[(int)DayOfWeek.Friday] = true;
+            for (int d = (int)DayOfWeek.Monday; d <= (int)DayOfWeek.Friday; d++) days[d] = true;
             return days;
         }
 
@@ -2002,7 +2144,7 @@ namespace CodexUsageWidget
 
         private Point ToLogicalPoint(Point point)
         {
-            return new Point((int)(point.X / uiScale), (int)(point.Y / uiScale));
+            return new Point((int)(point.X / RenderScale), (int)(point.Y / RenderScale));
         }
 
         private void ToggleScale()
@@ -2025,8 +2167,8 @@ namespace CodexUsageWidget
             if (cycleScale)
                 uiScale = uiScale < 1.25f ? 1.5f : uiScale < 1.75f ? 2f : 1f;
             ClientSize = new Size(
-                (int)Math.Round(CompactWidth * uiScale),
-                (int)Math.Round(WidgetHeight * uiScale));
+                (int)Math.Round(CompactWidth * RenderScale),
+                (int)Math.Round(WidgetHeight * RenderScale));
 
             int nextX = anchorRight ? oldRight - Width : Left;
             int nextY = anchorBottom ? oldBottom - Height : Top;
@@ -2039,7 +2181,7 @@ namespace CodexUsageWidget
         {
             int start = (int)Math.Round(workStartTime.TotalMinutes);
             int end = start + (int)Math.Round(workHours * 60);
-            if (start < 0 || end <= start || end >= 1440) { start = 510; end = 1050; }
+            if (start < 0 || end <= start || end >= 1440) { start = 540; end = 1080; }
             for (int i = 0; i < 7; i++)
             {
                 starts[i] = TimeSpan.FromMinutes(start);
@@ -2080,12 +2222,12 @@ namespace CodexUsageWidget
                 f.MaximizeBox = f.MinimizeBox = false;
                 TabControl tabs = new TabControl { Location = new Point(10, 10), Size = new Size(328, 344) };
                 TabPage time = new TabPage(T("Time", "근무 시간")) { UseVisualStyleBackColor = true };
-                TabPage colors = new TabPage(T("Appearance", "화면 설정")) { UseVisualStyleBackColor = true };
+                TabPage colors = new TabPage(T("Theme", "테마")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(time);
                 tabs.TabPages.Add(colors);
                 TabPage salary = new TabPage(T("Salary", "급여")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(salary);
-                TabPage language = new TabPage(T("Language", "언어")) { UseVisualStyleBackColor = true };
+                TabPage language = new TabPage(T("Appearance", "화면 설정")) { UseVisualStyleBackColor = true };
                 tabs.TabPages.Add(language);
                 string languageLabel = T("Display language", "표시 언어");
                 Caption(language, languageLabel, 16, 20);
@@ -2162,7 +2304,10 @@ namespace CodexUsageWidget
 
                 Label startLabel=Caption(salary,T("Since", "누적 기준"),14,181);
                 ComboBox since=new ComboBox { Location=new Point(114,178),Width=186,DropDownStyle=ComboBoxStyle.DropDownList };
-                since.Items.AddRange(new string[]{T("Start of year", "연초부터"),T("Work start", "출근 시부터"),T("Custom", "직접 지정")}); since.SelectedIndex=current.Since;
+                // Saved values: 0 year, 1 work start, 2 custom, 3 month. Shown as year, month, work start, custom.
+                int[] sinceOrder={0,3,1,2};
+                since.Items.AddRange(new string[]{T("Start of year", "연초부터"),T("Start of month", "월초부터"),T("Work start", "출근 시부터"),T("Custom", "직접 지정")});
+                since.SelectedIndex=Math.Max(0,Array.IndexOf(sinceOrder,current.Since));
                 var custom=new DateTimePicker { Location=new Point(114,211),Width=186,Format=DateTimePickerFormat.Custom,
                     CustomFormat="yyyy-MM-dd  HH:mm:ss",MinDate=new DateTime(2025,1,1),ShowUpDown=true,Value=new DateTime(current.Custom) };
                 var when=Caption(salary,T("Start time", "시작 일시"),14,215);
@@ -2173,7 +2318,7 @@ namespace CodexUsageWidget
                     perLabel.Enabled=per.Enabled=won.Enabled=pay.Enabled=tax.Enabled=
                         startLabel.Enabled=since.Enabled=enablePay.Checked;
                     rateLabel.Enabled=rate.Enabled=detail.Enabled=enablePay.Checked && tax.Checked;
-                    custom.Enabled=when.Enabled=enablePay.Checked && since.SelectedIndex==2;
+                    custom.Enabled=when.Enabled=enablePay.Checked && sinceOrder[since.SelectedIndex]==2;
                     if (!enablePay.Checked) { summary.Text=""; return; }
                     decimal amount, percent;
                     if (!TryWon(pay.Text,out amount)) {
@@ -2297,7 +2442,7 @@ namespace CodexUsageWidget
                     DateTime changed=DateTime.Now;
                     RefreshLedger(changed);
                     var updated=new SalaryProfile { Enabled=enablePay.Checked, Amount=amount, Net=tax.Checked,
-                        Period=per.SelectedIndex, Since=since.SelectedIndex, Custom=custom.Value.Ticks,
+                        Period=per.SelectedIndex, Since=sinceOrder[since.SelectedIndex], Custom=custom.Value.Ticks,
                         TaxRate=percent, Options=options, AutoRate=automatic, History=new List<PaySlice>(salaryProfile.History) };
                     var oldDays=(bool[])workDays.Clone();
                     var oldStarts=(TimeSpan[])starts.Clone();
@@ -2396,11 +2541,6 @@ namespace CodexUsageWidget
                         if (int.TryParse(savedDay, out dayIndex) && dayIndex >= 0 && dayIndex < workDays.Length)
                             workDays[dayIndex] = true;
                     }
-                }
-                else if (workStartTime == new TimeSpan(9, 0, 0) && Math.Abs(workHours - 9.0) < 0.001)
-                {
-                    // Migrate the original defaults while retaining genuinely customized legacy settings.
-                    workStartTime = new TimeSpan(8, 30, 0);
                 }
                 if (values.Length >= 7)
                 {
@@ -3074,6 +3214,7 @@ namespace CodexUsageWidget
                 Console.WriteLine("five_hour_duration_mins=" + s.FiveHour.DurationMins);
                 return;
             }
+            UsageWindow.EnableDpiAwareness();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new UsageWindow());
