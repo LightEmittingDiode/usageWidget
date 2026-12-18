@@ -151,6 +151,11 @@ namespace CodexUsageWidget
         private static Font clockFont, statusFont, labelFont, valueFont, smallFont, microFont;
         private static readonly Font buttonFont = WidgetFont(10f, FontStyle.Regular);
         private string typeface = DefaultWidgetTypeface;
+        // Settings field 22. Marks a profile that has been moved to Pretendard GOV once;
+        // after that the face saved in field 18 is kept, whatever it is.
+        private const string FontDefaultMarker = "pretendard-gov";
+        private bool fontDefaultApplied;
+        private bool fontDefaultMigrated;
         private static string activeTypeface;
         private static float valueColumn = 48f;
 
@@ -394,6 +399,8 @@ namespace CodexUsageWidget
             Text = T("Codex Usage", "Codex 사용량");
             RefreshLedger(DateTime.Now);
             SetTypeface(typeface);
+            // Record the one-time move to Pretendard GOV right away, so it is not repeated.
+            if (fontDefaultMigrated) SaveLocation();
 
             currentClockText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             previousClockText = currentClockText;
@@ -2418,9 +2425,17 @@ namespace CodexUsageWidget
                 korean = values.Length > 20 && values[20].Trim() == "ko";
                 simpleMode = values.Length > 21 && values[21].Trim() == "1";
                 if (values.Length > 19 && values[19].Length > 0) LoadSalary(values[19]);
-                // Existing profiles predate the selector. Keep their original face.
-                typeface = values.Length > 18 && values[18].Trim().Length > 0
+                string savedFace = values.Length > 18 && values[18].Trim().Length > 0
                     ? Uri.UnescapeDataString(values[18].Trim()) : LegacyTypeface;
+                fontDefaultApplied = values.Length > 22 && values[22].Trim() == FontDefaultMarker;
+                // The first run after installing this version moves the profile to Pretendard GOV
+                // once. A face chosen and saved after that is kept on every later run.
+                if (!fontDefaultApplied && pretendardLoaded)
+                {
+                    typeface = PretendardTypeface;
+                    fontDefaultApplied = fontDefaultMigrated = true;
+                }
+                else typeface = savedFace;
                 ApplyColors(ReadColor(values, 15, DefaultBackground), ReadColor(values, 16, DefaultCodex), ReadColor(values, 17, DefaultClaude));
                 foreach (Screen screen in Screen.AllScreens)
                     if (screen.WorkingArea.IntersectsWith(new Rectangle(saved, ClientSize))) return saved;
@@ -2447,6 +2462,7 @@ namespace CodexUsageWidget
                 data += "," + Uri.EscapeDataString(typeface);
                 // Keep the salary slot even when empty so legacy field indices stay stable.
                 data += "," + protectedSalary + "," + (korean ? "ko" : "en") + "," + (simpleMode ? "1" : "0");
+                data += "," + (fontDefaultApplied || pretendardLoaded ? FontDefaultMarker : "");
                 // A failed write (e.g. a full drive) must not truncate the previous settings.
                 string path = SettingsPath();
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
