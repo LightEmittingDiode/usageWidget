@@ -141,9 +141,16 @@ namespace CodexUsageWidget
         private const string DefaultTypeface = "Noto Sans";
         private static readonly PrivateFontCollection notoFonts = new PrivateFontCollection();
         private static readonly FontFamily notoFamily = LoadNoto();
+        // Bundled default (SIL OFL). Pretendard GOV has Hangul and Latin, so one face
+        // serves both the Korean and the English screen. Like Saira Condensed, the
+        // clock and large figures use Light and small text uses Regular.
+        private const string PretendardTypeface = "Pretendard GOV";
+        private static readonly PrivateFontCollection pretendardFonts = new PrivateFontCollection();
+        private static FontFamily pretendardFamily, pretendardLightFamily;
+        private static readonly bool pretendardLoaded = LoadPretendard();
         private static Font clockFont, statusFont, labelFont, valueFont, smallFont, microFont;
         private static readonly Font buttonFont = WidgetFont(10f, FontStyle.Regular);
-        private string typeface = LegacyTypeface;
+        private string typeface = DefaultWidgetTypeface;
         private static string activeTypeface;
         private static float valueColumn = 48f;
 
@@ -162,6 +169,34 @@ namespace CodexUsageWidget
             catch { return null; }
         }
 
+        private static bool LoadPretendard()
+        {
+            try
+            {
+                string dir = Path.Combine(Application.StartupPath, "fonts");
+                string regular = Path.Combine(dir, "PretendardGOV-Regular.ttf");
+                string light = Path.Combine(dir, "PretendardGOV-Light.ttf");
+                if (!File.Exists(regular)) return false;
+                pretendardFonts.AddFontFile(regular);
+                if (File.Exists(light)) pretendardFonts.AddFontFile(light);
+                foreach (FontFamily family in pretendardFonts.Families)
+                {
+                    if (string.Equals(family.Name, "Pretendard GOV", StringComparison.OrdinalIgnoreCase))
+                        pretendardFamily = family;
+                    else if (string.Equals(family.Name, "Pretendard GOV Light", StringComparison.OrdinalIgnoreCase))
+                        pretendardLightFamily = family;
+                }
+                return pretendardFamily != null;
+            }
+            catch { return false; }
+        }
+
+        // Face for new installs and Restore Defaults. Saved profiles keep their face.
+        private static string DefaultWidgetTypeface
+        {
+            get { return pretendardLoaded ? PretendardTypeface : LegacyTypeface; }
+        }
+
         private static string LegacyTypeface
         {
             get { return smallTextFamily != null ? "Saira Condensed (Light + Regular)" : widgetFontName; }
@@ -169,6 +204,9 @@ namespace CodexUsageWidget
 
         private static Font CreateFace(string name, float size, bool small)
         {
+            if (name == PretendardTypeface && pretendardFamily != null)
+                return new Font(small || pretendardLightFamily == null ? pretendardFamily : pretendardLightFamily,
+                    size, FontStyle.Regular, GraphicsUnit.Point);
             if (name == DefaultTypeface && notoFamily != null)
                 return new Font(notoFamily, size, FontStyle.Regular, GraphicsUnit.Point);
             if (name == LegacyTypeface)
@@ -192,7 +230,8 @@ namespace CodexUsageWidget
         private void SetTypeface(string name)
         {
             if (name == DefaultTypeface && notoFamily == null) name = "Segoe UI";
-            if (name != LegacyTypeface && name != DefaultTypeface)
+            if (name == PretendardTypeface && !pretendardLoaded) name = LegacyTypeface;
+            if (name != LegacyTypeface && name != DefaultTypeface && name != PretendardTypeface)
             {
                 using (Font test = CreateFace(name, 10f, false))
                     if (!string.Equals(test.Name, name, StringComparison.OrdinalIgnoreCase))
@@ -209,7 +248,8 @@ namespace CodexUsageWidget
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 clockFont = FitFace(g, name, 22.5f, "00:00:00", 100f, false);
                 // Private Latin fonts may not have Hangul. Keep the selected face for clock and usage figures.
-                string textFace = korean ? "Malgun Gothic" : name;
+                // Pretendard GOV has Hangul, so it is used for the Korean text as well.
+                string textFace = korean && name != PretendardTypeface ? "Malgun Gothic" : name;
                 statusFont = FitFace(g, textFace, 7.5f, T("May 30 · 100.00% · 23h 59m left", "12월 30일 · 100.00% · 23시간 59분 남음"), 155f, true);
                 labelFont = FitFace(g, textFace, 6.5f, T("WK", "5시간"), korean ? 21f : 15f, true);
                 valueFont = FitFace(g, name, 11f, "88.8%", valueColumn - (korean ? 24f : 18f), false);
@@ -233,9 +273,11 @@ namespace CodexUsageWidget
             ComboBox picker = new ComboBox { AccessibleName = T("Widget font", "위젯 글꼴"), Location = new Point(71, 184),
                 Width = 227, DropDownWidth = 295, DropDownStyle = ComboBoxStyle.DropDownList,
                 MaxDropDownItems = 12, IntegralHeight = true };
+            if (pretendardLoaded) picker.Items.Add(PretendardTypeface);
             if (notoFamily != null) picker.Items.Add(DefaultTypeface);
             if (!picker.Items.Contains(LegacyTypeface)) picker.Items.Add(LegacyTypeface);
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LegacyTypeface };
+            if (pretendardLoaded) { names.Add(PretendardTypeface); names.Add("Pretendard GOV Light"); }
             if (notoFamily != null) names.Add(DefaultTypeface);
             picker.BeginUpdate();
             using (InstalledFontCollection installed = new InstalledFontCollection())
@@ -2201,7 +2243,7 @@ namespace CodexUsageWidget
                 ComboBox picker = AddFontPicker(colors, bg);
                 Button defaults = new Button { Text = T("Restore Defaults", "기본값 복원"), Location = new Point(152, 268), Size = new Size(146, 30) };
                 defaults.Click += delegate {
-                    picker.SelectedItem = LegacyTypeface;
+                    picker.SelectedItem = DefaultWidgetTypeface;
                     SetSwatch(bg, DefaultBackground);
                     SetSwatch(codex, DefaultCodex);
                     SetSwatch(claudeColor, DefaultClaude);

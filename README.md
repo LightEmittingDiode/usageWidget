@@ -28,10 +28,11 @@ Codex(ChatGPT)와 Claude의 5시간·주간 남은 사용량과 초기화 시각
 - 시계 옆 오른쪽 위에 `⏱`(설정)·`↻`(갱신)·`×`(숨기기) 버튼을 한 줄로 배치
 - 날짜·근무 퍼센트·퇴근 잔여시간을 시계 아래 한 줄(`Dec 03 · 54.80% · 4h 03m left`)로 표시
 - **Configure > Language**에서 한국어 또는 English를 선택하고 Save를 누르면 위젯과 설정, 트레이 메뉴에 바로 적용됩니다. 기본 언어는 영어입니다. 한국어 화면에서는 **설정 > 언어**에서 변경 후 저장하세요.
-- **Configure > Appearance**에서 Font를 고르고 미리보기를 확인한 뒤 Save를 누릅니다. 기존 설정은 이전 글꼴을 유지합니다. 새 설치 시 기본 글꼴은 동봉된 Saira Condensed Light와 Regular입니다. Noto Sans를 포함한 다른 글꼴도 선택할 수 있습니다. 실행 파일과 함께 `fonts` 폴더를 유지하세요.
+- **Configure > Appearance**에서 Font를 고르고 미리보기를 확인한 뒤 Save를 누릅니다. 기존 설정은 이전 글꼴을 유지합니다. 새 설치와 **Restore Defaults**의 기본 글꼴은 동봉된 Pretendard GOV(Light·Regular)이며, 한글이 들어 있어 한국어와 English 화면 모두 같은 글꼴로 표시합니다. Saira Condensed와 Noto Sans를 포함한 다른 글꼴도 선택할 수 있습니다(Saira Condensed·Noto Sans에는 한글이 없어 한국어 화면의 작은 글자는 맑은 고딕으로 표시). 실행 파일과 함께 `fonts` 폴더를 유지하세요.
 - **Restore Defaults**를 누르면 글꼴과 세 가지 색상이 함께 초기화됩니다. 색상은 유지하고 글꼴만 바꾸려면 Font에서 직접 선택하세요.
 - 글자는 ClearType(격자 맞춤)으로 그려 얇은 글꼴도 또렷하게 표시. 비교용으로 `CODEX_USAGE_WIDGET_TEXT_HINT`=`aa`(기존 회색조) / `gridfit` / `cleartype` 지정 가능
   - 동봉된 Saira Condensed는 SIL Open Font License 1.1로 제공되며 `fonts/SairaCondensed-LICENSE.txt`에 저작권과 라이선스가 포함되어 있습니다.
+  - 동봉된 Pretendard GOV는 SIL Open Font License 1.1로 제공되며 `fonts/PretendardGOV-LICENSE.txt`에 저작권과 라이선스가 포함되어 있습니다.
 - 항상 1.5배 크기로 시작하고, 더블클릭하면 1.5배 → 2배 → 1배 → 1.5배 순서로 크기를 전환
 - 남은 사용량이 내려가면 숫자가 빨간색으로 바뀐 뒤 15초 동안 흰색으로 복귀
 - 시계 숫자가 바뀔 때 기존 글꼴을 유지한 플랩 전환 효과 표시
