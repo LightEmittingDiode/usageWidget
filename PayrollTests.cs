@@ -41,9 +41,26 @@ namespace CodexUsageWidget
             p.TaxRate = 10m;
             p.Append(start.AddSeconds(10),31536000m);
             p.Append(start.AddSeconds(20),31622400m);
-            Check(p.Accrued(start,start.AddSeconds(30)) == 26.75m, "rate change and leap year");
+            // Every second counts as work here, as in the old calendar-time accrual.
+            Func<DateTime, DateTime, double> always = (a, b) => b > a ? (b - a).TotalSeconds : 0;
+            Check(p.Accrued(start,start.AddSeconds(30),always) == 26.75m, "rate change and leap year");
             p.Net = false;
-            Check(p.Accrued(start,start.AddSeconds(30)) == 30m, "gross history");
+            Check(p.Accrued(start,start.AddSeconds(30),always) == 30m, "gross history");
+
+            // Only 09:00-10:00 is work time: pay accrues in that hour and nowhere else.
+            Func<DateTime, DateTime, double> nineToTen = (a, b) => {
+                double s = 0;
+                for (DateTime d = a.Date; d < b; d = d.AddDays(1)) {
+                    DateTime x = d.AddHours(9) > a ? d.AddHours(9) : a, y = d.AddHours(10) < b ? d.AddHours(10) : b;
+                    if (y > x) s += (y - x).TotalSeconds;
+                }
+                return s;
+            };
+            var hourly = new SalaryProfile();
+            DateTime day = new DateTime(2027,3,1);
+            hourly.Append(day, 365m);   // 365 work hours in 2027 -> 1 per hour worked
+            Check(hourly.Accrued(day.AddHours(8),day.AddHours(9.5),nineToTen) == 0.5m, "accrues only in work time");
+            Check(hourly.Accrued(day.AddHours(10),day.AddHours(23),nineToTen) == 0m, "nothing after work");
             var old = new SalaryProfile();
             old.History.Add(new PaySlice { Start=start.Ticks, Gross=36000000m, Net=31520400m });
             old.RestoreRate();

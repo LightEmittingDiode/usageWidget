@@ -294,15 +294,26 @@ namespace CodexUsageWidget
             History.Add(new PaySlice { Start = at.Ticks, Gross = annual, Net = net });
         }
 
-        internal decimal Accrued(DateTime start,DateTime now)
+        // Pay accrues only during scheduled work time (work days, shift hours, lunch
+        // excluded), like the yellow work line. A slice's annual amount is spread over
+        // that year's scheduled work seconds, so an hourly rate accrues exactly per hour worked.
+        internal decimal Accrued(DateTime start, DateTime now, Func<DateTime, DateTime, double> workSeconds)
         {
             decimal total=0;
             for(int i=History.Count-1;i>=0;i--){
                 var h=History[i];
                 long end=i+1<History.Count ? Math.Min(now.Ticks,History[i+1].Start) : now.Ticks;
                 if(end<=start.Ticks) break;
-                long ticks=end-Math.Max(h.Start,start.Ticks);
-                if(ticks>0) total+=(Net?h.Net:h.Gross)*(ticks/(decimal)TimeSpan.TicksPerSecond)/Seconds(new DateTime(h.Start).Year);
+                DateTime from=new DateTime(Math.Max(h.Start,start.Ticks)), to=new DateTime(end);
+                decimal annual=Net?h.Net:h.Gross;
+                // Split at New Year: each part uses its own year's scheduled seconds.
+                while(from<to){
+                    DateTime yearStart=new DateTime(from.Year,1,1), nextYear=yearStart.AddYears(1);
+                    DateTime partEnd=to<nextYear ? to : nextYear;
+                    double yearSeconds=workSeconds(yearStart,nextYear);
+                    if(yearSeconds>0) total+=annual*(decimal)workSeconds(from,partEnd)/(decimal)yearSeconds;
+                    from=partEnd;
+                }
             }
             return total;
         }

@@ -1821,7 +1821,7 @@ namespace CodexUsageWidget
         private string SalaryText(DateTime now)
         {
             if(salaryError) return "—";
-            decimal earned=salaryProfile.Accrued(SalaryStart(salaryProfile,now),now);
+            decimal earned=salaryProfile.Accrued(SalaryStart(salaryProfile,now),now,GetEffectiveWorkSeconds);
             return Math.Round(earned,0,MidpointRounding.AwayFromZero).ToString("N0",CultureInfo.InvariantCulture);
         }
 
@@ -2331,10 +2331,12 @@ namespace CodexUsageWidget
                     int year = DateTime.Now.Year;
                     decimal annual = AnnualPay(sample,year);
                     decimal shown = tax.Checked ? sample.AfterTax(amount) : amount;
-                    decimal perSecond = (tax.Checked ? sample.AfterTax(annual) : annual) / SalaryProfile.Seconds(year);
+                    // Per second of scheduled work (lunch excluded), the rate the widget accrues at.
+                    double yearWork = GetEffectiveWorkSeconds(new DateTime(year, 1, 1), new DateTime(year + 1, 1, 1));
+                    decimal perSecond = yearWork > 0 ? (tax.Checked ? sample.AfterTax(annual) : annual) / (decimal)yearWork : 0m;
                     string basis = tax.Checked ? T("Net pay", "세후 금액") : T("Gross pay", "세전 금액");
                     summary.Text = string.Format(CultureInfo.InvariantCulture,
-                        T("{0}   {1} / {2}\r\n{3:N4} KRW/sec", "{0}   {1} / {2}\r\n초당 {3:N4}원"),
+                        T("{0}   {1} / {2}\r\n{3:N4} KRW per work second", "{0}   {1} / {2}\r\n근무 1초당 {3:N4}원"),
                         basis, Won(shown), PayUnit((PayPeriod)per.SelectedIndex), perSecond);
                 };
                 rate.TextChanged+=updatePay;
