@@ -1732,7 +1732,7 @@ namespace CodexUsageWidget
                 }
                 p.RestoreRate();
                 if (p.TaxRate < 0m || p.TaxRate > 100m) return;
-                if (p.Since<0 || p.Since>3 || p.Period<0 || p.Period>3 || p.Amount<0 || p.Amount>MaxAmount) return;
+                if (p.Since<0 || p.Since>4 || p.Period<0 || p.Period>3 || p.Amount<0 || p.Amount>MaxAmount) return;
                 salaryProfile=p;
             }
             catch (Exception) { salaryError=true; }
@@ -1751,6 +1751,7 @@ namespace CodexUsageWidget
             if (p.Since==0) return new DateTime(now.Year,1,1);
             if (p.Since==2) return new DateTime(p.Custom);
             if (p.Since==3) return new DateTime(now.Year,now.Month,1);
+            if (p.Since==4) return now.Date.AddDays(-(((int)now.DayOfWeek+6)%7));   // Monday 00:00
             int d=(int)now.DayOfWeek;
             return workDays[d] ? now.Date+starts[d] : now.Date.AddDays(1);
         }
@@ -1818,10 +1819,34 @@ namespace CodexUsageWidget
             }
         }
 
+        // Always computed fresh from the current pay and work schedule: the pay for the
+        // scheduled work time (checked days, shift hours, lunch excluded) between start and
+        // now. E.g. week start, Tue/Thu/Fri, Thursday 12:00 -> all of Tuesday plus Thursday
+        // from clock-in to the start of lunch. Each year uses that year's annual amount
+        // spread over its scheduled work seconds, so an hourly rate is paid per hour worked.
+        private decimal AccruedNow(SalaryProfile p, DateTime start, DateTime now)
+        {
+            decimal total = 0m;
+            for (DateTime from = start; from < now; )
+            {
+                DateTime yearStart = new DateTime(from.Year, 1, 1), nextYear = yearStart.AddYears(1);
+                DateTime end = now < nextYear ? now : nextYear;
+                double yearSeconds = GetEffectiveWorkSeconds(yearStart, nextYear);
+                if (yearSeconds > 0)
+                {
+                    decimal annual = AnnualPay(p, from.Year);
+                    if (p.Net) annual = p.AfterTax(annual);
+                    total += annual * (decimal)GetEffectiveWorkSeconds(from, end) / (decimal)yearSeconds;
+                }
+                from = end;
+            }
+            return total;
+        }
+
         private string SalaryText(DateTime now)
         {
             if(salaryError) return "—";
-            decimal earned=salaryProfile.Accrued(SalaryStart(salaryProfile,now),now,GetEffectiveWorkSeconds);
+            decimal earned=AccruedNow(salaryProfile,SalaryStart(salaryProfile,now),now);
             return Math.Round(earned,0,MidpointRounding.AwayFromZero).ToString("N0",CultureInfo.InvariantCulture);
         }
 
@@ -2304,9 +2329,10 @@ namespace CodexUsageWidget
 
                 Label startLabel=Caption(salary,T("Since", "누적 기준"),14,181);
                 ComboBox since=new ComboBox { Location=new Point(114,178),Width=186,DropDownStyle=ComboBoxStyle.DropDownList };
-                // Saved values: 0 year, 1 work start, 2 custom, 3 month. Shown as year, month, work start, custom.
-                int[] sinceOrder={0,3,1,2};
-                since.Items.AddRange(new string[]{T("Start of year", "연초부터"),T("Start of month", "월초부터"),T("Work start", "출근 시부터"),T("Custom", "직접 지정")});
+                // Saved values: 0 year, 1 work start, 2 custom, 3 month, 4 week.
+                // Shown as year, month, week, work start, custom.
+                int[] sinceOrder={0,3,4,1,2};
+                since.Items.AddRange(new string[]{T("Start of year", "연초부터"),T("Start of month", "월초부터"),T("Start of week", "주초부터"),T("Work start", "출근 시부터"),T("Custom", "직접 지정")});
                 since.SelectedIndex=Math.Max(0,Array.IndexOf(sinceOrder,current.Since));
                 var custom=new DateTimePicker { Location=new Point(114,211),Width=186,Format=DateTimePickerFormat.Custom,
                     CustomFormat="yyyy-MM-dd  HH:mm:ss",MinDate=new DateTime(2025,1,1),ShowUpDown=true,Value=new DateTime(current.Custom) };
