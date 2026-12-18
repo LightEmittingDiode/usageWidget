@@ -235,9 +235,9 @@ namespace CodexUsageWidget
     internal sealed class SalaryProfile
     {
         public bool Enabled = false, Net = false;
-        public int Period = 0, Since = 1;
+        public int Period = 2, Since = 1;
         public long Custom = DateTime.Today.Ticks;
-        public decimal Amount = 0;
+        public decimal Amount = 4294000m;
         // A missing field identifies profiles saved before manual rates.
         public decimal? TaxRate;
         public Contributions Options = new Contributions();

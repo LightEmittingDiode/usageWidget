@@ -12,6 +12,11 @@ namespace CodexUsageWidget
 
         public static void Main()
         {
+            var defaults = new SalaryProfile();
+            Check(defaults.Period==2 && defaults.Amount==4294000m && !defaults.Enabled && !defaults.Net, "new salary defaults");
+            var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var saved = serializer.Deserialize<SalaryProfile>("{\"Period\":3,\"Amount\":12000000,\"Enabled\":true}");
+            Check(saved.Period==3 && saved.Amount==12000000m && saved.Enabled, "saved salary unchanged");
             decimal rate;
             foreach (string value in new[] { "", "12.345", "-1", "100.01", "1,2", "NaN", "2e3" })
                 Check(!SalaryProfile.TryRate(value, out rate), "reject " + value);
